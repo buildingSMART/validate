@@ -1,9 +1,13 @@
-# Software Infrastructure
+# buildingSMART Validation Service
+
+Full documentation: [buildingsmart.github.io/validate](https://buildingsmart.github.io/validate/)
+
+## Software Infrastructure
 
 ![image](https://github.com/buildingSMART/validate/assets/155643707/5286c847-cf2a-478a-8940-fcdbd6fffeea)
 
 
-# Application Structure
+## Application Structure
 
 The application consists of two main submodules, each hosted in separate GitHub repositories. Docker Compose is configured to automatically bind the correct submodule versions for local deployment.  
 
