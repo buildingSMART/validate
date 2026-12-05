@@ -120,7 +120,7 @@ jobs:
         working-directory: ./backend
 
       - name: Cache frontend dependencies
-        uses: actions/cache@v7
+        uses: actions/cache@v6
         with:
           path: frontend/node_modules
           key: ${{ runner.os }}-frontend-${{ hashFiles('frontend/package-lock.json') }}
@@ -132,7 +132,7 @@ jobs:
         working-directory: ./frontend
 
       - name: Cache e2e dependencies
-        uses: actions/cache@v7
+        uses: actions/cache@v6
         with:
           path: e2e/node_modules
           key: ${{ runner.os }}-e2e-${{ hashFiles('e2e/package-lock.json') }}
