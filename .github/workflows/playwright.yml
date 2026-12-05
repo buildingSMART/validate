@@ -68,7 +68,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -83,12 +83,12 @@ jobs:
           apt-get install -y make wget unzip libpq-dev
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: lts/*
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: 3.11
 
@@ -120,7 +120,7 @@ jobs:
         working-directory: ./backend
 
       - name: Cache frontend dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: frontend/node_modules
           key: ${{ runner.os }}-frontend-${{ hashFiles('frontend/package-lock.json') }}
@@ -132,7 +132,7 @@ jobs:
         working-directory: ./frontend
 
       - name: Cache e2e dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: e2e/node_modules
           key: ${{ runner.os }}-e2e-${{ hashFiles('e2e/package-lock.json') }}
@@ -196,7 +196,7 @@ jobs:
           POSTGRES_PORT: 5432
 
       - name: Upload test results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: playwright-report
