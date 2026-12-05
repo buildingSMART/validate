@@ -18,9 +18,9 @@ permissions:
 jobs:
   playwright:
     name: 'Playwright Tests'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     container:
-      image: mcr.microsoft.com/playwright:v1.60.0-noble
+      image: mcr.microsoft.com/playwright:v1.65.2-resolute
     env:
       # This suite exercises the React UI; HTMX has its own report-parity suite.
       FRONTEND_MODE: react
