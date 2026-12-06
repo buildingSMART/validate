@@ -27,9 +27,9 @@ jobs:
             mount: /
           - frontend_mode: react
             mount: /v2/
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     container:
-      image: mcr.microsoft.com/playwright:v1.60.0-noble
+      image: mcr.microsoft.com/playwright:v1.65.2-resolute
     env:
       # Exercise the HTMX UI at / and /v2/; neither job starts React.
       FRONTEND_MODE: ${{ matrix.frontend_mode }}
