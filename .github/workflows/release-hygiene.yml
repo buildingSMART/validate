@@ -1,0 +1,40 @@
+name: Release hygiene
+
+# Every release branch (release/1.0.0 and later) of validate, ifc-gherkin-rules and ifc-validation-data-model
+# must be merged into main and have its tag v<version>, holding the whole branch.
+# Runs every evening and morning (Dutch time 22:37/07:23 in winter, 23:37/08:23 in summer) and on every push to main.
+# A failure puts a red cross on main; GitHub emails it to whoever last changed the cron lines.
+
+on:
+  schedule:
+    - cron: '37 21 * * *'
+    - cron: '23 6 * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: release branches merged into main and tagged
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check validate, ifc-gherkin-rules and ifc-validation-data-model
+        run: |
+          fail=0
+          for repo in validate ifc-gherkin-rules ifc-validation-data-model; do
+            for b in $(gh api "repos/buildingSMART/$repo/branches?per_page=100" --paginate --jq '.[].name | select(test("^release/[1-9][0-9]*\\."))' | sort -V); do
+              v=${b#release/}
+              ahead=$(gh api "repos/buildingSMART/$repo/compare/main...$b" --jq .ahead_by)
+              if [ "$ahead" != 0 ]; then echo "::error::$repo: $b is not merged into main ($ahead commit(s) missing)"; fail=1; fi
+              behind=$(gh api "repos/buildingSMART/$repo/compare/v$v...$b" --jq .ahead_by 2>/dev/null) || behind=missing
+              if [ "$behind" = missing ]; then echo "::error::$repo: tag v$v is missing"; fail=1
+              elif [ "$behind" != 0 ]; then echo "::error::$repo: tag v$v lacks $behind commit(s) of $b"; fail=1; fi
+            done
+          done
+          [ $fail = 1 ] || echo "Every release branch is merged into main and tagged."
+          exit $fail
