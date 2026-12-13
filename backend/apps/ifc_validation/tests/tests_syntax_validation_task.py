@@ -171,9 +171,10 @@ class SyntaxValidationTaskTestCase(TransactionTestCase):
         ))
 
         outcome = ValidationOutcome.objects.get(validation_task=task)
-        self.assertEqual(outcome.observed, message[:4000] + f'… [shortened when stored: {len(message):,} characters]')
+        marker = f'… [shortened when stored: {len(message):,} characters]'
+        self.assertEqual(outcome.observed, message[:4000 - len(marker)] + marker)
         self.assertEqual(outcome.outcome_code, ValidationOutcome.ValidationOutcomeCode.SYNTAX_ERROR)
         # the status text of the task repeats the console output
         self.assertTrue(reason.startswith('Found IFC syntax errors:'))
-        self.assertLessEqual(len(reason), 4000 + 60)
+        self.assertLessEqual(len(reason), 4000)
         self.assertRegex(reason, r'… \[shortened when stored: [\d,]+ characters\]$')

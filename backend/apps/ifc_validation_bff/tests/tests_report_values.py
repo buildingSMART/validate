@@ -114,10 +114,13 @@ class OutcomeSizeTests(SimpleTestCase):
 
     def test_long_text_is_shortened_in_the_view(self):
         text = "x" * 50000
-        self.assertEqual(interpret_rule_value(text), "x" * 4000 + "… [shortened in this view: 50,000 characters]")
-        self.assertEqual(coerce_to_text(text), "x" * 4000 + "… [shortened in this view: 50,000 characters]")
+        marker = "… [shortened in this view: 50,000 characters]"
+        shown = "x" * (4000 - len(marker)) + marker
+        self.assertEqual(interpret_rule_value(text), shown)
+        self.assertEqual(coerce_to_text(text), shown)
         # text that was shortened when stored is shown as stored
-        stored = "y" * 4000 + "… [shortened when stored: 50,000 characters]"
+        marker = "… [shortened when stored: 50,000 characters]"
+        stored = "y" * (4000 - len(marker)) + marker
         self.assertEqual(interpret_rule_value(stored), stored)
         self.assertEqual(coerce_to_text(stored), stored)
-        self.assertEqual(interpret_rule_value({"value": text}), AttributeValue("x" * 4000 + "… [shortened in this view: 50,000 characters]"))
+        self.assertEqual(interpret_rule_value({"value": text}), AttributeValue(shown))

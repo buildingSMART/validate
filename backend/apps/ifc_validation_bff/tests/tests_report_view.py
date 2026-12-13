@@ -177,7 +177,8 @@ class ReportViewTestCase(TestCase):
         message = response.json()['results']['syntax_results'][0]['msg'].split("\n")
         self.assertEqual(message[:3], ["On line 8 column 99000:", "Unexpected semicolon (';')", "Expecting one of COMMA RPAR"])
         # the frontend shows the last two lines as the source excerpt
-        self.assertEqual(message[3:], [source_line[:4000] + "… [shortened in this view: 99,008 characters]", ""])
+        marker = "… [shortened in this view: 99,008 characters]"
+        self.assertEqual(message[3:], [source_line[:4000 - len(marker)] + marker, ""])
 
     # --- authentication ---
 

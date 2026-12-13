@@ -308,7 +308,8 @@ class ReportPDFTests(TestCase):
         self.assertEqual(stored["IFC102"].observed, {"entity": "IfcFace", "count": 1234})
         self.assertEqual((len(stored["SIZ001"].observed["value"]), stored["SIZ001"].observed["total"]), (50, 85))
         self.assertEqual((len(stored["SIZ001"].expected["oneOf"]), stored["SIZ001"].expected["total"]), (50, 65))
-        self.assertEqual(stored["SIZ002"].observed, "x" * 4000 + "… [shortened when stored: 50,000 characters]")
+        marker = "… [shortened when stored: 50,000 characters]"
+        self.assertEqual(stored["SIZ002"].observed, "x" * (4000 - len(marker)) + marker)
 
         html = render_to_string("report/page.html", {"pdf": True, "document": load_full_report(request),
                                                      "report": load_full_report(request).file})

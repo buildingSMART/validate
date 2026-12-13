@@ -75,8 +75,8 @@ You can use this token either as a Bearer token or use it as the password in com
    Long values in `expected` and `observed` are shortened when an outcome is stored:
 
    - a list under `value` or `oneOf` holds the first 50 items, and `total` gives the original number of items;
-   - any other list holds the first 50 items, followed by the text `… and N more (shortened when stored)`;
-   - a text holds the first 4,000 characters, followed by `… [shortened when stored: N characters]`.
+   - any other list holds at most 50 items, the last one being the text `… and N more (shortened when stored)`;
+   - a text holds at most 4,000 characters and ends with `… [shortened when stored: N characters]`.
 
    Checks on entities that must not occur (IFC102, IFC430, IFC431) report the entity type with the
    number of instances, for example `{"entity": "IfcFace", "count": 1234}`, instead of a list of all instances.

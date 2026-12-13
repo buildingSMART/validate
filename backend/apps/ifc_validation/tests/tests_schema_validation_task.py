@@ -208,8 +208,8 @@ class SchemaValidationTaskTestCase(TransactionTestCase):
         ))
 
         long, short = ValidationOutcome.objects.filter(validation_task=task).order_by('id')
-        self.assertEqual(long.observed, long_message[:4000] + f'… [shortened when stored: {len(long_message):,} characters]')
-        self.assertLessEqual(len(long.observed), 4000 + 60)
+        marker = f'… [shortened when stored: {len(long_message):,} characters]'
+        self.assertEqual(long.observed, long_message[:4000 - len(marker)] + marker)
         self.assertEqual(long.instance.stepfile_id, 10)
         self.assertEqual(json.loads(long.feature), {'type': 'schema', 'attribute': 'IfcWall.ContainedInStructure'})
         self.assertEqual(short.observed, short_message)
