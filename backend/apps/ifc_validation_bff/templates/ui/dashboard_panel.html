@@ -143,15 +143,31 @@
                   >
                     {% material_icon 'FileDownload' %}
                   </a>
+                {% elif entry.pdf_failed %}
+                  {# A final state: nothing polls for it. Retrying includes paging and CSRF, like deletion. #}
+                  <span class="pdf-failed" role="img" aria-label="PDF report could not be generated for {{ entry.file_name }}" title="PDF report could not be generated">
+                    {% material_icon 'Error' %}
+                  </span>
+                  <button
+                    class="text-button"
+                    type="button"
+                    hx-post="{% url 'ui:report-pdf-retry' entry.request_id %}"
+                    hx-sync="#dashboard-panel:replace"
+                    hx-include="#dashboard-form input[name=csrfmiddlewaretoken], #dashboard-form input[name=page], #dashboard-form input[name=per_page]"
+                    hx-target="#dashboard-panel"
+                    hx-swap="outerHTML"
+                    aria-label="Try again to generate the PDF report for {{ entry.file_name }}"
+                    title="PDF report could not be generated. Try again"
+                  >Try again</button>
                 {% else %}
                   <button
                     class="icon-button"
                     type="button"
                     disabled
                     aria-label="PDF report not available for {{ entry.file_name }}"
-                    title="PDF report has not been generated yet"
+                    title="{% if entry.pdf_pending %}PDF report is being generated{% else %}PDF report has not been generated yet{% endif %}"
                   >
-                    {% material_icon 'FileDownload' %}
+                    {% material_icon entry.pdf_pending|yesno:'HourglassBottom,FileDownload' %}
                   </button>
                 {% endif %}
               </td>

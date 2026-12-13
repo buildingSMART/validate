@@ -21,7 +21,10 @@ from ..datamodel.report import (
     Section,
     SyntaxError,
 )
-from .value_formatting import coerce_to_text, interpret_rule_value, outer_whitespace, pretty_file_size, truncate
+from .value_formatting import (
+    coerce_to_text, interpret_rule_value, outer_whitespace, pretty_file_size, reports_instance_count,
+    split_syntax_message, truncate,
+)
 
 if TYPE_CHECKING:
     from ..datamodel.report import OutcomeInput, ReportInput
@@ -116,13 +119,13 @@ def build_report(data: ReportInput, kind: ReportKind, *, include_all=True, prior
             observed = outcome.observed or ""
             position = re.match(r"^On line (\d+) column (\d+).*", observed)
             message = f"expected: {outcome.expected}, observed: {outcome.observed}" if outcome.expected is not None else observed
-            lines = message.split("\n")
+            diagnosis, source_excerpt = split_syntax_message(message, bool(position))
             return SyntaxError(
                 **severity(outcome),
                 line_number=int(position[1]) if position else None,
                 column_number=int(position[2]) if position else None,
-                diagnosis="\n".join(lines[:-2]),
-                source_excerpt="\n".join(lines[-2:]),
+                diagnosis=diagnosis,
+                source_excerpt=source_excerpt,
             )
 
         return Section(
@@ -177,7 +180,7 @@ def build_report(data: ReportInput, kind: ReportKind, *, include_all=True, prior
                 **severity(outcome),
                 instance=outcome.instance,
                 expected=interpret_rule_value(outcome.expected),
-                observed=interpret_rule_value(outcome.observed),
+                observed=interpret_rule_value(outcome.observed, count_instances=reports_instance_count(outcome.expected)),
             )
 
         return Section(

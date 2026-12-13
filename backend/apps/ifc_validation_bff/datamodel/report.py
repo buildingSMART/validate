@@ -54,11 +54,24 @@ class AttributeValue:
 
 
 @dataclass(frozen=True, slots=True)
+class Omitted:
+    """Count the list items that are not shown, and tell whether the database still holds them."""
+
+    count: int
+    stored: bool
+
+    @property
+    def text(self) -> str:
+        return f"… and {self.count:,} more" + ("" if self.stored else " (full list not stored)")
+
+
+@dataclass(frozen=True, slots=True)
 class AllowedValues:
     """Describe permitted values and their optional context."""
 
     values: tuple[str, ...]
     context: str | None = None
+    omitted: Omitted | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +79,18 @@ class EntityReference:
     """Name an IFC entity referenced by a Gherkin outcome."""
 
     name: str
+
+
+@dataclass(frozen=True, slots=True)
+class EntityCount:
+    """Name an IFC entity type and the number of its instances a check found."""
+
+    name: str
+    count: int
+
+    @property
+    def times(self) -> str:
+        return f"{self.count:,} time{'' if self.count == 1 else 's'}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,11 +138,12 @@ class UnrecognizedValue:
     """Preserve an unrecognized persisted value as JSON text."""
 
     json: str
+    omitted: Omitted | None = None
 
 
 GherkinValue: TypeAlias = (
-    Scalar | AttributeValue | AllowedValues | EntityReference | InstanceReference
-    | SchemaIdentifier | GuidCharacters | GuidLength | AlignmentMeasurement
+    Scalar | AttributeValue | AllowedValues | EntityReference | EntityCount
+    | InstanceReference | SchemaIdentifier | GuidCharacters | GuidLength | AlignmentMeasurement
     | UnrecognizedValue | None
 )
 

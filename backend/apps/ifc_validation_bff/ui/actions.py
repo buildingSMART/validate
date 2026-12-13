@@ -4,11 +4,16 @@ from django.db import transaction
 
 from apps.ifc_validation_models.models import ValidationRequest
 from apps.ifc_validation.tasks import ifc_file_validation_task
+from apps.ifc_validation.tasks.report_tasks import generate_validation_report
 from .build import can_delete
 
 
 def enqueue_validation(request_id, file_name):
     ifc_file_validation_task.delay(request_id, file_name)
+
+
+def enqueue_pdf(request_id):
+    generate_validation_report.delay(request_id=request_id)
 
 
 def upload_files(files, policy):
@@ -48,4 +53,19 @@ def delete_files(user, public_ids):
             item.delete()
             from ..report.pdf import remove_pdf
             remove_pdf(item)
+    return ()
+
+
+def retry_pdf(user, public_id):
+    """Queue the PDF report again for one of the user's own files, when it could not be generated."""
+    from ..report.pdf import pdf_state, request_pdf_retry
+
+    item = ValidationRequest.objects.filter(
+        created_by=user, deleted=False, pk=ValidationRequest.to_private_id(public_id),
+    ).first() if re.fullmatch(r"r\d{1,20}", public_id) else None
+    if item is None:
+        return ("The selected IFC file could not be found.",)
+    if pdf_state(item) == "failed":  # nothing to do when it is ready, or already on its way
+        request_pdf_retry(item)
+        enqueue_pdf(item.pk)
     return ()

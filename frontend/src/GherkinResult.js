@@ -16,6 +16,15 @@ import Tooltip from '@mui/material/Tooltip';
 import { statusToColor, severityToLabel, statusToLabel, severityToColor } from './mappings';
 import { Link } from "react-router-dom";
 
+// The number of instances of an entity type, e.g. {entity: 'IfcFace', count: 1234}
+function isEntityCount(obj) {
+  return obj !== null && typeof obj == 'object' && typeof obj.entity === 'string' && typeof obj.count === 'number';
+}
+
+function timesText(count) {
+  return `${count.toLocaleString('en-US')} ${count === 1 ? 'time' : 'times'}`;
+}
+
 function unsafe_format(obj) {
   // PJS003 -> Invalid characters in GUID
   if (typeof obj == 'object' && 'invalid_guid_chars' in obj && 'expected_or_observed' in obj) {
@@ -51,7 +60,8 @@ function unsafe_format(obj) {
     return <span style={{padding: '3px', borderBottom: 'dotted 3px gray'}}>{obj.instance}</span>
   } else if (typeof obj == 'object' && 'entity' in obj) {
     var entity = obj.entity.split('(#')[0];
-    return <a href={`https://ifc43-docs.standards.buildingsmart.org/IFC/RELEASE/IFC4x3/HTML/lexical/${entity}.htm`}>{entity}</a>
+    const link = <a href={`https://ifc43-docs.standards.buildingsmart.org/IFC/RELEASE/IFC4x3/HTML/lexical/${entity}.htm`}>{entity}</a>;
+    return isEntityCount(obj) ? <span>{link} ({timesText(obj.count)})</span> : link;
   } else if (typeof obj == 'object' && 'oneOf' in obj) {
     let ctx = obj.context ? `${obj.context.charAt(0).toUpperCase()}${obj.context.slice(1)} one of:` : `One of:`;
     return <div>{ctx}<div></div><ul>{obj.oneOf.map(v => <li>{v}</li>)}</ul></div>;
@@ -112,7 +122,7 @@ function unsafe_format(obj) {
   }
 }
 
-function format(obj) {
+export function format(obj) {
   try {
     return unsafe_format(obj);
   } catch {
@@ -121,13 +131,13 @@ function format(obj) {
 }
 
 // helper function to extract plain text from formatted data
-function extractPlainText(obj) {
+export function extractPlainText(obj) {
   if (typeof obj === 'string') return obj;
   if (typeof obj === 'number' || typeof obj === 'boolean') return String(obj);
   if (typeof obj === 'object' && obj !== null) {
     if ('value' in obj) return extractPlainText(obj.value);
     if ('instance' in obj) return obj.instance;
-    if ('entity' in obj) return obj.entity.split('(#')[0];
+    if ('entity' in obj) return obj.entity.split('(#')[0] + (isEntityCount(obj) ? ` (${timesText(obj.count)})` : '');
     if ('oneOf' in obj) return obj.oneOf.join(', ');
     if ('schema_identifier' in obj) return obj.schema_identifier;
   }

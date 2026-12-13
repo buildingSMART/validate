@@ -1,9 +1,14 @@
+import json
+
 from django.test import TransactionTestCase
 from django.contrib.auth.models import User
 
 from apps.ifc_validation_models.models import *
 
 from ..tasks import schema_validation_subtask
+from ..tasks.configs import task_registry
+from ..tasks.context import TaskContext
+from ..tasks.processing.schema import process_schema
 
 class SchemaValidationTaskTestCase(TransactionTestCase):
 
@@ -173,3 +178,38 @@ class SchemaValidationTaskTestCase(TransactionTestCase):
         for outcome in outcomes:
             self.assertEqual(outcome.severity, ValidationOutcome.OutcomeSeverity.ERROR)
             self.assertEqual(outcome.outcome_code, ValidationOutcome.ValidationOutcomeCode.SCHEMA_ERROR)
+
+    def test_long_schema_message_is_stored_within_the_size_limit(self):
+
+        SchemaValidationTaskTestCase.set_user_context()
+        request = ValidationRequest.objects.create(
+            file_name='valid_file.ifc',
+            file='valid_file.ifc',
+            size=280
+        )
+        task = ValidationTask.objects.create(request=request, type=ValidationTask.Type.SCHEMA)
+
+        # more than 50 KB: 'ifcopenshell.validate' writes out every item of a large aggregate
+        long_message = (
+            'With inverse:\n    ContainedInStructure : SET [0:1] OF IfcRelContainedInSpatialStructure FOR RelatedElements\n'
+            'Value:\n    [\n      1. #9999=IfcRelContainedInSpatialStructure(\'2PhOp9MsDAcfvRIRc4a0XY\',$,$,$,('
+            + ','.join(f'#{i}' for i in range(10, 9010)) + '),#3)\n    ]\n\nOn instance:\n    #10=IfcWall()'
+        )
+        self.assertGreater(len(long_message), 50_000)
+        short_message = 'Unsupported schema: ifc99'
+        output = [
+            json.dumps({'level': 'error', 'type': 'schema', 'attribute': 'IfcWall.ContainedInStructure',
+                        'instance': {'id': 10, 'type': 'IfcWall'}, 'message': long_message}),
+            json.dumps({'level': 'error', 'type': 'schema', 'message': short_message}),
+        ]
+        process_schema(TaskContext(
+            config=task_registry[ValidationTask.Type.SCHEMA], request=request, task=task, file_path='',
+            result={'output': output, 'success': True, 'valid': False},
+        ))
+
+        long, short = ValidationOutcome.objects.filter(validation_task=task).order_by('id')
+        self.assertEqual(long.observed, long_message[:4000] + f'… [shortened when stored: {len(long_message):,} characters]')
+        self.assertLessEqual(len(long.observed), 4000 + 60)
+        self.assertEqual(long.instance.stepfile_id, 10)
+        self.assertEqual(json.loads(long.feature), {'type': 'schema', 'attribute': 'IfcWall.ContainedInStructure'})
+        self.assertEqual(short.observed, short_message)

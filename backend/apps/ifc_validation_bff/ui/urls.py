@@ -19,6 +19,7 @@ urlpatterns = [
     path("delete/<str:id>", views.delete, name="delete-file"),
     path("affiliation", views.affiliation, name="affiliation"),
     path("report_pdf/<str:id>", report_pdf, name="report-pdf"),
+    path("report_pdf/<str:id>/retry", views.retry_report_pdf, name="report-pdf-retry"),
 ]
 
 for segment, kind in (("file", "file"), ("syntax", "syntax"), ("schema", "schema"),

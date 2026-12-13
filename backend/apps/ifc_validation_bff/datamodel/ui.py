@@ -51,6 +51,7 @@ class DashboardEntry:
     industry_status: CheckStatus
     pdf_ready: bool = False
     pdf_pending: bool = False
+    pdf_failed: bool = False
     can_delete: bool = False
     selected: bool = False
 
