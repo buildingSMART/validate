@@ -485,7 +485,7 @@ def report(request, id: str):
                 _type = mapped.get('constraint_type', None) or 'Uncategorized'
                 title = _type.replace('_', ' ').capitalize() + ' - ' + key
                 mapped['title'] = title # eg. 'Schema - SegmentStart'
-                schema_results_count[title] += 1
+                schema_results_count[title] += outcome.omitted_occurrences or 1  # a summary row stands for the occurrences not stored
                 if schema_results_count[title] > MAX_OUTCOMES_PER_RULE:
                     continue
                 

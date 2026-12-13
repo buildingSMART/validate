@@ -2,6 +2,7 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta
 from io import BytesIO
+import json
 from pathlib import Path
 import tempfile
 import time
@@ -16,8 +17,11 @@ from pypdf import PdfReader
 import pymupdf
 
 from apps.ifc_validation_models.models import (
-    ValidationOutcome, ValidationRequest, WhiteListEntry, WhiteListQueryFragment, set_user_context,
+    ValidationOutcome, ValidationRequest, ValidationTask, WhiteListEntry, WhiteListQueryFragment, set_user_context,
 )
+from apps.ifc_validation.tasks.configs import task_registry
+from apps.ifc_validation.tasks.context import TaskContext
+from apps.ifc_validation.tasks.processing.schema import process_schema
 from apps.ifc_validation_bff.report.pdf import (
     PDF_PENDING_SECONDS, artifact_path, failure_path, generate_pdf, load_full_report, pdf_state, record_pdf_failure,
     render_pdf, retry_path, static_asset_uri,
@@ -318,6 +322,29 @@ class ReportPDFTests(TestCase):
         for fragment in ("(1,234 times)", "… and 35 more (full list not stored)", "… and 15 more (full list not stored)",
                          "… [shortened when stored: 50,000 characters]"):
             self.assertIn(fragment, html)
+
+    def test_capped_schema_outcomes_are_reported_with_their_true_count(self):
+        case = deepcopy(CASES[5])
+        case["tasks"] = [dict(type="SCHEMA", status_reason="")]
+        request = create_case(case, self.alice)
+        output = [json.dumps({"level": "error", "type": "schema", "attribute": "IfcWall.ContainedInStructure",
+                              "instance": {"id": 1000 + i, "type": "IfcWall"}, "message": f"Instance error {i}"})
+                  for i in range(250)]
+        process_schema(TaskContext(config=task_registry[ValidationTask.Type.SCHEMA], request=request,
+                                   task=request.tasks.get(), file_path="", result={"output": output, "success": False, "valid": False}))
+        self.assertEqual(ValidationOutcome.objects.filter(validation_task__request=request).count(), 101)
+
+        self.login_as(self.alice)
+        web = self.client.get(f"/v2/report_schema/{request.public_id}").content.decode()
+        document = load_full_report(request)
+        pdf = render_to_string("report/page.html", {"pdf": True, "document": document, "report": document.file})
+        self.assertIn("occurred 250 times", web)
+        # the PDF counts schema groups after its own cap of ten (see build_full_report)
+        self.assertIn("occurred 10 times", pdf)
+        for html in (web, pdf):
+            self.assertIn("Instance error 9", html)
+            self.assertNotIn("Instance error 10", html)  # ten rows are shown
+            self.assertNotIn("not stored", html)  # the summary row is not one of them
 
     def test_failed_pdf_is_a_final_state_that_the_owner_can_retry(self):
         ValidationRequest.objects.filter(pk=self.item.pk).update(completed=timezone.now())

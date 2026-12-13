@@ -52,6 +52,12 @@ FEATURE_URL = os.getenv(
 # Max. number of outcomes shown in UI
 MAX_OUTCOMES_PER_RULE = 10
 
+# Max. number of schema outcomes stored per (type, attribute, instance type); 0 = no limit.
+# Never below MAX_OUTCOMES_PER_RULE, so a report always has its rows to show.
+SCHEMA_MAX_OUTCOMES_PER_GROUP = int(os.environ.get("SCHEMA_MAX_OUTCOMES_PER_GROUP", 100))
+if SCHEMA_MAX_OUTCOMES_PER_GROUP:
+    SCHEMA_MAX_OUTCOMES_PER_GROUP = max(SCHEMA_MAX_OUTCOMES_PER_GROUP, MAX_OUTCOMES_PER_RULE)
+
 ALLOWED_HOSTS = ["127.0.0.1", "0.0.0.0", "localhost", "backend"]
 
 if os.environ.get("DJANGO_ALLOWED_HOSTS") is not None:
