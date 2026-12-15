@@ -93,7 +93,7 @@
 
                 {% if group.is_truncated %}
                   {% schema_outcome_limit as schema_limit %}
-                  <p>{% if not pdf %}ⓘ {% endif %}Note: a high number of occurrences were identified. Only the first {{ group.results|length|floatformat:"0g" }} occurrences are displayed below.{% if report.kind == 'schema' and schema_limit %} For performance reasons, at most {{ schema_limit|floatformat:"0g" }} occurrences are counted per schema error and entity type.{% endif %}</p>
+                  <p>{% if not pdf %}ⓘ {% endif %}Note: a high number of occurrences were identified. Only the first {{ group.results|length|floatformat:"0g" }} occurrences are displayed below.{% if report.kind == 'schema' and schema_limit and group.occurrence_count == schema_limit %} For performance reasons, at most {{ schema_limit|floatformat:"0g" }} occurrences are counted per schema error and entity type.{% endif %}</p>
                 {% endif %}
 
                 {% if report.kind == 'schema' %}

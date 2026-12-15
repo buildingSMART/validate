@@ -349,6 +349,32 @@ class ReportPDFTests(TestCase):
         legacy = self.client.get(f"/api/report/{request.public_id}?type=schema").json()["results"]["schema"]
         self.assertEqual((legacy["outcome_limit"], legacy["counts"]), (100, [{"Schema - IfcWall.ContainedInStructure": 100}]))
 
+    def test_the_schema_note_shows_only_where_the_limit_was_reached(self):
+        def report(constraint, attribute, *, cap=True):
+            request = create_case(deepcopy(CASES[5]) | dict(tasks=[dict(type="SCHEMA", status_reason="")]), self.alice)
+            output = [json.dumps({"level": "error", "type": constraint, "attribute": attribute,
+                                  "instance": {"id": 1000 + i, "type": "IfcShapeModel"}, "message": f"Instance error {i}"})
+                      for i in range(250)]
+            context = TaskContext(config=task_registry[ValidationTask.Type.SCHEMA], request=request,
+                                  task=request.tasks.get(type="SCHEMA"), file_path="", result={"output": output, "success": False, "valid": False})
+            if cap:
+                process_schema(context)
+            else:
+                with patch("apps.ifc_validation.tasks.processing.schema.SCHEMA_MAX_OUTCOMES_PER_GROUP", 0):
+                    process_schema(context)
+            return self.client.get(f"/v2/report_schema/{request.public_id}").content.decode()
+
+        self.login_as(self.alice)
+        note = "at most 100 occurrences are counted per schema error and entity type"
+        # every kind of schema error is capped, not only the 'schema' constraint type
+        capped = report("entity_rule", "IfcShapeModel.WR11")
+        self.assertIn("occurred 100 times", capped)
+        self.assertIn(note, capped)
+        # a report validated before the cap keeps its full count, which the note would contradict
+        uncapped = report("schema", "IfcProduct.ContainedInStructure", cap=False)
+        self.assertIn("occurred 250 times", uncapped)
+        self.assertNotIn(note, uncapped)
+
     def test_failed_pdf_is_a_final_state(self):
         ValidationRequest.objects.filter(pk=self.item.pk).update(completed=timezone.now())
         self.item.refresh_from_db()
