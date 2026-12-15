@@ -24,8 +24,8 @@ def process_schema(context:TaskContext):
             model.status_schema = Model.Status.INVALID
             outcomes_to_save = list()
             outcomes_instances_to_save = list()
-            # One violated constraint can give an error for every instance in the model: store the
-            # first rows of each (type, attribute, instance type) group and one summary row for the rest.
+            # One violated constraint can give an error for every instance in the model: store only the
+            # first rows of each (type, attribute, instance type) group.
             group_sizes = Counter()
 
             for line in output:
@@ -66,19 +66,6 @@ def process_schema(context:TaskContext):
                     instance_id = model_instances[outcome.instance_id]
                     if instance_id:
                         outcome.instance_id = instance_id
-
-            for (feature, instance_type), size in group_sizes.items():
-                if SCHEMA_MAX_OUTCOMES_PER_GROUP and size > SCHEMA_MAX_OUTCOMES_PER_GROUP:
-                    omitted = size - SCHEMA_MAX_OUTCOMES_PER_GROUP
-                    outcomes_to_save.append(ValidationOutcome(
-                        severity=ValidationOutcome.OutcomeSeverity.ERROR,
-                        outcome_code=ValidationOutcome.ValidationOutcomeCode.SCHEMA_ERROR,
-                        observed=f"{omitted:,} more occurrence{'s' if omitted > 1 else ''}"
-                                 f"{f' on {instance_type}' if instance_type else ''} not stored",
-                        feature=feature,
-                        omitted_occurrences=omitted,
-                        validation_task=context.task
-                    ))
 
             ValidationOutcome.objects.bulk_create(outcomes_to_save, batch_size=DJANGO_DB_BULK_CREATE_BATCH_SIZE)
 

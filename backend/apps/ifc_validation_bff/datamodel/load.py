@@ -6,8 +6,8 @@ import re
 from dataclasses import replace
 
 from django.conf import settings
-from django.db.models import F, Sum, Value, Window
-from django.db.models.functions import Coalesce, RowNumber
+from django.db.models import Count, F, Window
+from django.db.models.functions import RowNumber
 
 from apps.ifc_validation_models.models import Model, ValidationOutcome, ValidationRequest, ValidationTask, WhiteListEntry
 from ..report.gherkin_lookup import get_feature_description, get_feature_url
@@ -87,10 +87,9 @@ def load_report(validation_request: ValidationRequest, kind: ReportKind, viewer=
         # rows of every (task, feature, severity) group. Every ordering used downstream is by
         # severity and then by id, so the rows it would pick are always among these.
         # The window query selects ids only: sorting whole rows is far slower on large tasks.
-        # A summary row of capped schema outcomes counts as the occurrences it stands for.
         partition = [F(name) for name in ("validation_task_id", "feature", "severity_in_db", "effective_severity")]
         first = (stored.annotate(position=Window(RowNumber(), partition_by=partition, order_by=F("id").asc()),
-                                 n=Window(Sum(Coalesce("omitted_occurrences", Value(1))), partition_by=partition))
+                                 n=Window(Count("id"), partition_by=partition))
                  .filter(position__lte=settings.MAX_OUTCOMES_PER_RULE)
                  .values_list("id", "validation_task__type", "feature", "severity_in_db", "effective_severity", "n"))
         counts, ids = {}, []

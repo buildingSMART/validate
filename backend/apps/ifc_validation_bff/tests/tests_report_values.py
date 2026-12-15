@@ -70,14 +70,14 @@ class OutcomeSizeTests(SimpleTestCase):
     def test_a_list_cut_when_stored_says_how_many_are_missing(self):
         stored = {"value": [f"item-{i}" for i in range(50)], "total": 1234}
         value = interpret_rule_value(stored)
-        self.assertEqual(value.omitted, Omitted(1184, stored=False))
+        self.assertEqual(value.omitted, Omitted(1184))
         text = self.shown(stored)
         self.assertIn('"item-49"]', text)
-        self.assertTrue(text.endswith("… and 1,184 more (full list not stored)"), text)
+        self.assertTrue(text.endswith("… and 1,184 more"), text)
         choices = {"oneOf": [f"Ifc{i}" for i in range(50)], "total": 65, "context": "must be"}
         self.assertEqual(interpret_rule_value(choices),
-                         AllowedValues(tuple(f"Ifc{i}" for i in range(50)), "must be", Omitted(15, stored=False)))
-        self.assertTrue(self.shown(choices).endswith("Ifc49 … and 15 more (full list not stored)"))
+                         AllowedValues(tuple(f"Ifc{i}" for i in range(50)), "must be", Omitted(15)))
+        self.assertTrue(self.shown(choices).endswith("Ifc49 … and 15 more"))
         # within the limit nothing is added
         self.assertEqual(interpret_rule_value({"oneOf": ["IfcWall"], "context": "must be"}), AllowedValues(("IfcWall",), "must be"))
 
@@ -99,12 +99,12 @@ class OutcomeSizeTests(SimpleTestCase):
         mixed = {"value": [f"IfcFace(#{i})" for i in range(49)] + ["IfcWall(#99)"], "total": 5000}
         value = interpret_rule_value(mixed, count_instances=True)
         self.assertIsInstance(value, UnrecognizedValue)  # the counts per type are not known any more
-        self.assertEqual(value.omitted, Omitted(4950, stored=False))
+        self.assertEqual(value.omitted, Omitted(4950))
 
     def test_other_long_lists_show_the_first_items_and_the_number_left_out(self):
         stored = {"value": [f"IfcWall(#{i})" for i in range(60000)]}  # about 1 MB, complete in the database
         value = interpret_rule_value(stored)
-        self.assertEqual(value.omitted, Omitted(59950, stored=True))
+        self.assertEqual(value.omitted, Omitted(59950))
         self.assertLess(len(value.json), 1000)
         text = self.shown(stored)
         self.assertIn('"IfcWall(#49)"]', text)
@@ -114,12 +114,11 @@ class OutcomeSizeTests(SimpleTestCase):
 
     def test_long_text_is_shortened_in_the_view(self):
         text = "x" * 50000
-        marker = "… [shortened in this view: 50,000 characters]"
+        marker = "… [shortened: 50,000 characters]"
         shown = "x" * (4000 - len(marker)) + marker
         self.assertEqual(interpret_rule_value(text), shown)
         self.assertEqual(coerce_to_text(text), shown)
         # text that was shortened when stored is shown as stored
-        marker = "… [shortened when stored: 50,000 characters]"
         stored = "y" * (4000 - len(marker)) + marker
         self.assertEqual(interpret_rule_value(stored), stored)
         self.assertEqual(coerce_to_text(stored), stored)

@@ -23,7 +23,7 @@ def shorten_for_view(value: JSONValue) -> JSONValue:
     Apply the storage limits to a value that is shown. Outcomes stored before those limits
     existed are kept complete in the database, and can hold megabytes.
     """
-    return limit_outcome_value(value, OUTCOME_MAX_LIST_ITEMS, OUTCOME_MAX_FIELD_CHARS, reason="in this view")
+    return limit_outcome_value(value, OUTCOME_MAX_LIST_ITEMS, OUTCOME_MAX_FIELD_CHARS)
 
 
 def reports_instance_count(expected: JSONValue) -> bool:
@@ -67,7 +67,7 @@ def interpret_rule_value(value: JSONValue, *, count_instances: bool = False) -> 
             case {"length": int(length), "expected_or_observed": side}:
                 return GuidLength(length, side == "expected", shown.get("inst"))
             case {"value": list(items)}:
-                return UnrecognizedValue(as_json(items), omitted(value, shown, "value"))
+                return UnrecognizedValue(as_json(items), omitted(shown, "value"))
             case {"value": inner}:
                 return AttributeValue(inner) if isinstance(inner, (str, int, float, bool)) else interpret_rule_value(inner)
             case {"instance": str(description)}:
@@ -75,7 +75,7 @@ def interpret_rule_value(value: JSONValue, *, count_instances: bool = False) -> 
             case {"entity": str(name)}:
                 return EntityReference(name.split("(#")[0])
             case {"oneOf": list(choices)}:
-                return AllowedValues(tuple(map(str, choices)), shown.get("context"), omitted(value, shown, "oneOf"))
+                return AllowedValues(tuple(map(str, choices)), shown.get("context"), omitted(shown, "oneOf"))
             case {"schema_identifier": str(identifier)}:
                 return SchemaIdentifier(tuple(identifier.split("\n")))
             case {"num_digits": int(digits)}:
@@ -83,12 +83,11 @@ def interpret_rule_value(value: JSONValue, *, count_instances: bool = False) -> 
     return UnrecognizedValue(as_json(shown))
 
 
-def omitted(stored: JSONValue, shown: dict, key: str) -> Omitted | None:
+def omitted(shown: dict, key: str) -> Omitted | None:
     """How many items of the list under `key` are not shown, going by the total next to it."""
     total = shown.get("total")
     missing = total - len(shown[key]) if isinstance(total, int) and not isinstance(total, bool) else 0
-    # A total in the stored value means the list was cut when it was stored.
-    return Omitted(missing, isinstance(stored, dict) and "total" not in stored) if missing > 0 else None
+    return Omitted(missing) if missing > 0 else None
 
 
 def entity_count(value: JSONValue, count_instances: bool) -> EntityCount | None:
@@ -125,7 +124,7 @@ def legacy_json_value(value: JSONValue, *, count_instances: bool = False) -> JSO
     shown = shorten_for_view(value)
     if isinstance(shown, dict):
         for key in ("value", "oneOf"):
-            missing = omitted(value, shown, key) if isinstance(shown.get(key), list) else None
+            missing = omitted(shown, key) if isinstance(shown.get(key), list) else None
             if missing:
                 shown = {name: item for name, item in shown.items() if name != "total"} | {key: [*shown[key], missing.text]}
     return shown

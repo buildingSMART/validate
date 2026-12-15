@@ -27,7 +27,7 @@ from .step_lines import add_step_lines, can_view_step_lines
 from core.settings import MEDIA_ROOT, MAX_FILES_PER_UPLOAD
 from core.settings import DEVELOPMENT, PREVIEW
 from core.settings import LOGIN_URL, USE_WHITELIST 
-from core.settings import MAX_OUTCOMES_PER_RULE
+from core.settings import MAX_OUTCOMES_PER_RULE, SCHEMA_MAX_OUTCOMES_PER_GROUP
 
 logger = logging.getLogger(__name__)
 
@@ -485,7 +485,7 @@ def report(request, id: str):
                 _type = mapped.get('constraint_type', None) or 'Uncategorized'
                 title = _type.replace('_', ' ').capitalize() + ' - ' + key
                 mapped['title'] = title # eg. 'Schema - SegmentStart'
-                schema_results_count[title] += outcome.omitted_occurrences or 1  # a summary row stands for the occurrences not stored
+                schema_results_count[title] += 1
                 if schema_results_count[title] > MAX_OUTCOMES_PER_RULE:
                     continue
                 
@@ -631,6 +631,7 @@ def report(request, id: str):
             "schema": {
                 "counts": [schema_results_count],
                 "results": schema_results,
+                "outcome_limit": SCHEMA_MAX_OUTCOMES_PER_GROUP,
             },
             "bsdd_results": bsdd_results,
             "norm_rules": {

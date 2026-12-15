@@ -212,7 +212,7 @@ class SchemaValidationTaskTestCase(TransactionTestCase):
         ))
 
         long, short = ValidationOutcome.objects.filter(validation_task=task).order_by('id')
-        marker = f'… [shortened when stored: {len(long_message):,} characters]'
+        marker = f'… [shortened: {len(long_message):,} characters]'
         self.assertEqual(long.observed, long_message[:4000 - len(marker)] + marker)
         self.assertEqual(long.instance.stepfile_id, 10)
         self.assertEqual(json.loads(long.feature), {'type': 'schema', 'attribute': 'IfcWall.ContainedInStructure'})
@@ -237,30 +237,24 @@ class SchemaValidationTaskTestCase(TransactionTestCase):
         ))
         return task, reason
 
-    def test_schema_outcomes_are_capped_per_group_with_one_summary_row(self):
+    def test_schema_outcomes_are_capped_per_group(self):
         task, reason = self.process_groups(self.GROUPS)
         stored = ValidationOutcome.objects.filter(validation_task=task).select_related('instance').order_by('id')
-        groups = Counter((json.loads(o.feature)['attribute'], o.instance and o.instance.ifc_type, o.omitted_occurrences) for o in stored)
+        groups = Counter((json.loads(o.feature)['attribute'], o.instance.ifc_type) for o in stored)
         self.assertEqual(groups, Counter({
-            ('IfcWall.ContainedInStructure', 'IfcWall', None): 100, ('IfcWall.ContainedInStructure', None, 150): 1,
-            ('IfcSlab.Representation', 'IfcSlab', None): 3,
-            (None, 'IfcBeam', None): 100, (None, None, 20): 1,
-            (None, 'IfcColumn', None): 30,
+            ('IfcWall.ContainedInStructure', 'IfcWall'): 100, ('IfcSlab.Representation', 'IfcSlab'): 3,
+            (None, 'IfcBeam'): 100, (None, 'IfcColumn'): 30,
         }))
-        # the summary rows come last, with a readable text for clients that don't know the field
-        self.assertEqual([(o.observed, o.severity) for o in stored][-2:], [
-            ('150 more occurrences on IfcWall not stored', ValidationOutcome.OutcomeSeverity.ERROR),
-            ('20 more occurrences on IfcBeam not stored', ValidationOutcome.OutcomeSeverity.ERROR)])
+        self.assertEqual([o.observed for o in stored][99:101], ['Instance error 99', 'Instance error 0'])  # the first rows of each group
         self.assertEqual(ModelInstance.objects.count(), 233)  # only for the rows that are kept
-        self.assertEqual(reason, "'ifcopenshell.validate' returned 403 errors.")
+        self.assertEqual(reason, "'ifcopenshell.validate' returned 403 errors.")  # the true total
 
     def test_no_cap_when_the_setting_is_zero(self):
         with patch('apps.ifc_validation.tasks.processing.schema.SCHEMA_MAX_OUTCOMES_PER_GROUP', 0):
             task, _ = self.process_groups(self.GROUPS)
-        stored = ValidationOutcome.objects.filter(validation_task=task)
-        self.assertEqual((stored.count(), stored.filter(omitted_occurrences__isnull=False).count()), (403, 0))
+        self.assertEqual(ValidationOutcome.objects.filter(validation_task=task).count(), 403)
 
-    def test_an_allowlist_entry_on_the_message_leaves_a_capped_group_invalid(self):
+    def test_an_allowlist_entry_covers_the_stored_occurrences_of_a_capped_group(self):
         task, _ = self.process_groups(self.GROUPS[:1])
         system = User.objects.get(id=1)
 
@@ -276,10 +270,6 @@ class SchemaValidationTaskTestCase(TransactionTestCase):
             return outcomes.aggregate(worst=Max('effective_severity'))['worst']
 
         Column = WhiteListQueryFragment.OutcomeColumn
-        # matches every stored occurrence, but not the summary row that stands for the 150 others
-        entry = allowlist(901, (Column.FEATURE, 'IfcWall.ContainedInStructure'), (Column.OBSERVED, 'Instance error'))
         self.assertEqual(worst(), ValidationOutcome.OutcomeSeverity.ERROR)
-        entry.delete()
-        # on task type and feature only: the summary row is allowlisted as well
-        allowlist(902, (Column.TASK_TYPE, 'SCHEMA'), (Column.FEATURE, 'IfcWall.ContainedInStructure'))
+        allowlist(901, (Column.FEATURE, 'IfcWall.ContainedInStructure'), (Column.OBSERVED, 'Instance error'))
         self.assertEqual(worst(), ValidationOutcome.OutcomeSeverity.PASSED)

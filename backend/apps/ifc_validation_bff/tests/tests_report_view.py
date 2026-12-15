@@ -168,16 +168,16 @@ class ReportViewTestCase(TestCase):
         self.assertLess(len(observed[absent]['message']), 500)
         self.assertEqual(observed[absent.replace("FaceOuterBound", "PolyLoop")]['observed'], {"entity": "IfcPolyLoop", "count": 30})
         self.assertEqual(observed['list']['observed'],
-                         {"value": [f"item-{i}" for i in range(50)] + ["… and 35 more (full list not stored)"]})
+                         {"value": [f"item-{i}" for i in range(50)] + ["… and 35 more"]})
         self.assertEqual(observed['list']['expected'],
-                         {"oneOf": [f"Ifc{i}" for i in range(50)] + ["… and 15 more (full list not stored)"]})
+                         {"oneOf": [f"Ifc{i}" for i in range(50)] + ["… and 15 more"]})
 
         response = self.client.get(f'/api/report/{self.alice_request.public_id}?type=syntax')
         self.assertLess(len(response.content), 10000)
         message = response.json()['results']['syntax_results'][0]['msg'].split("\n")
         self.assertEqual(message[:3], ["On line 8 column 99000:", "Unexpected semicolon (';')", "Expecting one of COMMA RPAR"])
         # the frontend shows the last two lines as the source excerpt
-        marker = "… [shortened in this view: 99,008 characters]"
+        marker = "… [shortened: 99,008 characters]"
         self.assertEqual(message[3:], [source_line[:4000 - len(marker)] + marker, ""])
 
     # --- authentication ---

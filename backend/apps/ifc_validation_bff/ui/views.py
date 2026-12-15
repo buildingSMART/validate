@@ -10,7 +10,7 @@ from django.views.decorators.vary import vary_on_headers
 from django.views.decorators.csrf import csrf_protect
 
 from ..views_legacy import get_current_user
-from .actions import delete_files, retry_pdf, upload_files
+from .actions import delete_files, upload_files
 from .content import landing_page
 from ..datamodel.ui import UploadForm
 from ..datamodel.load import dashboard_options, load_allowlist, load_dashboard, load_shell, upload_policy
@@ -95,19 +95,6 @@ def delete(request, user, id=None):
     data = load_dashboard(user, dashboard_options(request.POST))
     return page(request, "ui/dashboard_panel.html", "Validation", "dashboard", user,
                 dashboard=replace(data, errors=errors))
-
-
-@require_POST
-@csrf_protect
-@authenticated
-def retry_report_pdf(request, user, id):
-    errors = retry_pdf(user, id)
-    data = replace(load_dashboard(user, dashboard_options(request.POST)), errors=errors)
-    if request.headers.get("HX-Request") == "true":
-        return page(request, "ui/dashboard_panel.html", "Validation", "dashboard", user, dashboard=data)
-    return redirect_to(request, reverse("ui:dashboard")) if not errors else page(
-        request, "ui/dashboard.html", "Validation", "dashboard", user, status=422,
-        dashboard=data, upload=UploadForm(upload_policy()))
 
 
 @require_POST

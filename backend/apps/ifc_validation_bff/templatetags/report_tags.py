@@ -39,6 +39,14 @@ def signature_label(value):
 
 
 @register.simple_tag
+def schema_outcome_limit():
+    """How many occurrences of a schema error are stored per entity type; 0 when there is no limit."""
+    from django.conf import settings
+    from core.settings import SCHEMA_MAX_OUTCOMES_PER_GROUP
+    return getattr(settings, "SCHEMA_MAX_OUTCOMES_PER_GROUP", SCHEMA_MAX_OUTCOMES_PER_GROUP)
+
+
+@register.simple_tag
 def rule_value(value):
     templates = {
         AttributeValue: "attribute", AllowedValues: "choices", EntityReference: "entity", EntityCount: "entity_count",

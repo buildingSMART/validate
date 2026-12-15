@@ -35,13 +35,6 @@ For validation outcomes returning more than 10 instances, the allowlisting is on
 This is considered acceptable as it can only ever result in a false positive (green result displayed on the scoreboard)
 and never a false negative (unfair red result displayed on the scoreboard).
 
-Schema outcomes work differently. At most 100 occurrences of the same schema error on the same entity type are stored;
-the others are represented by one error outcome without an instance.
-An allowlist entry that matches on the entity type, the instance or the message cannot match that outcome,
-so such an error with more than 100 occurrences stays red even when every stored occurrence is allowlisted.
-This is accepted: storing fewer outcomes must never make a file look better than it is.
-Entries that match only on the task type, the attribute (`feature`) or the schema also apply to that outcome.
-
 ## Additional Information for Normative Rules
 
 Occasionally, the Validation Service team will receive inquiries regarding a specific rule that requires

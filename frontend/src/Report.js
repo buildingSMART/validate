@@ -185,6 +185,7 @@ function Report({ kind }) {
                           summary={"IFC Schema"} 
                           count={[...reportData.results.schema.counts, ...reportData.results.prereq_rules.counts]}
                           content={[...reportData.results.schema.results, ...reportData.results.prereq_rules.results]}
+                          outcomeLimit={reportData.results.schema.outcome_limit}
                           instances={reportData.instances} />}
 
                         {(kind === "bsdd") && <BsddTreeView 

@@ -11,7 +11,7 @@ from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.db.models import JSONField, Value
 from django.template.loader import render_to_string
-from django.test import Client, TestCase, override_settings
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from pypdf import PdfReader
 import pymupdf
@@ -24,7 +24,7 @@ from apps.ifc_validation.tasks.context import TaskContext
 from apps.ifc_validation.tasks.processing.schema import process_schema
 from apps.ifc_validation_bff.report.pdf import (
     PDF_PENDING_SECONDS, artifact_path, failure_path, generate_pdf, load_full_report, pdf_state, record_pdf_failure,
-    render_pdf, retry_path, static_asset_uri,
+    render_pdf, static_asset_uri,
 )
 from apps.ifc_validation_bff.datamodel.load import load_dashboard, load_report
 from apps.ifc_validation_bff.datamodel.ui import DashboardOptions
@@ -312,41 +312,44 @@ class ReportPDFTests(TestCase):
         self.assertEqual(stored["IFC102"].observed, {"entity": "IfcFace", "count": 1234})
         self.assertEqual((len(stored["SIZ001"].observed["value"]), stored["SIZ001"].observed["total"]), (50, 85))
         self.assertEqual((len(stored["SIZ001"].expected["oneOf"]), stored["SIZ001"].expected["total"]), (50, 65))
-        marker = "… [shortened when stored: 50,000 characters]"
+        marker = "… [shortened: 50,000 characters]"
         self.assertEqual(stored["SIZ002"].observed, "x" * (4000 - len(marker)) + marker)
 
         html = render_to_string("report/page.html", {"pdf": True, "document": load_full_report(request),
                                                      "report": load_full_report(request).file})
         text = " ".join(pymupdf.open(stream=render_pdf(load_full_report(request)), filetype="pdf")[0].get_text().split())
         self.assertIn("Report overview", text)
-        for fragment in ("(1,234 times)", "… and 35 more (full list not stored)", "… and 15 more (full list not stored)",
-                         "… [shortened when stored: 50,000 characters]"):
+        for fragment in ("(1,234 times)", "… and 35 more", "… and 15 more", "… [shortened: 50,000 characters]"):
             self.assertIn(fragment, html)
 
-    def test_capped_schema_outcomes_are_reported_with_their_true_count(self):
+    def test_capped_schema_outcomes_are_counted_up_to_the_limit_with_a_note(self):
         case = deepcopy(CASES[5])
-        case["tasks"] = [dict(type="SCHEMA", status_reason="")]
+        case["tasks"] = [dict(type="SCHEMA", status_reason=""), dict(type="PREREQ")]  # the old UI's schema page also reads PREREQ
         request = create_case(case, self.alice)
         output = [json.dumps({"level": "error", "type": "schema", "attribute": "IfcWall.ContainedInStructure",
                               "instance": {"id": 1000 + i, "type": "IfcWall"}, "message": f"Instance error {i}"})
                   for i in range(250)]
         process_schema(TaskContext(config=task_registry[ValidationTask.Type.SCHEMA], request=request,
-                                   task=request.tasks.get(), file_path="", result={"output": output, "success": False, "valid": False}))
-        self.assertEqual(ValidationOutcome.objects.filter(validation_task__request=request).count(), 101)
+                                   task=request.tasks.get(type="SCHEMA"), file_path="", result={"output": output, "success": False, "valid": False}))
+        self.assertEqual(ValidationOutcome.objects.filter(validation_task__request=request).count(), 100)
 
         self.login_as(self.alice)
         web = self.client.get(f"/v2/report_schema/{request.public_id}").content.decode()
         document = load_full_report(request)
         pdf = render_to_string("report/page.html", {"pdf": True, "document": document, "report": document.file})
-        self.assertIn("occurred 250 times", web)
-        # the PDF counts schema groups after its own cap of ten (see build_full_report)
+        self.assertIn("occurred 100 times", web)
+        self.assertIn("at most 100 occurrences are counted per schema error and entity type", web)
+        # the PDF counts schema groups after its own cap of ten (see build_full_report) and says so in its overview
         self.assertIn("occurred 10 times", pdf)
+        self.assertIn("the maximum number of outcomes per rule is limited to 10", pdf)
         for html in (web, pdf):
             self.assertIn("Instance error 9", html)
             self.assertNotIn("Instance error 10", html)  # ten rows are shown
-            self.assertNotIn("not stored", html)  # the summary row is not one of them
 
-    def test_failed_pdf_is_a_final_state_that_the_owner_can_retry(self):
+        legacy = self.client.get(f"/api/report/{request.public_id}?type=schema").json()["results"]["schema"]
+        self.assertEqual((legacy["outcome_limit"], legacy["counts"]), (100, [{"Schema - IfcWall.ContainedInStructure": 100}]))
+
+    def test_failed_pdf_is_a_final_state(self):
         ValidationRequest.objects.filter(pk=self.item.pk).update(completed=timezone.now())
         self.item.refresh_from_db()
         dashboard, entry = self.dashboard_entry()
@@ -361,40 +364,18 @@ class ReportPDFTests(TestCase):
         self.login_as(self.alice)
         page = self.client.get("/v2/dashboard?per_page=25")
         self.assertContains(page, "PDF report could not be generated")
-        self.assertContains(page, f'hx-post="/v2/report_pdf/{self.item.public_id}/retry"')
-        self.assertContains(page, ">Try again</button>")
+        self.assertFalse(page.context["dashboard"].poll)
 
-        url = f"/v2/report_pdf/{self.item.public_id}/retry"
-        self.assertEqual(self.client.get(url).status_code, 405)
-        self.assertEqual(Client(enforce_csrf_checks=True).post(url).status_code, 403)
-        with patch("apps.ifc_validation_bff.ui.actions.enqueue_pdf") as enqueue:
-            self.login_as(self.bob)  # someone else's file
-            response = self.client.post(url, HTTP_HX_REQUEST="true")
-            self.assertContains(response, "could not be found")
-            enqueue.assert_not_called()
-            self.assertEqual(pdf_state(self.item), "failed")
-
-            self.login_as(self.alice)
-            response = self.client.post(url, {"per_page": 25}, HTTP_HX_REQUEST="true")
-            self.assertEqual(response.status_code, 200)
-            enqueue.assert_called_once_with(self.item.pk)
-            self.assertFalse(failure_path(self.item).exists())
-            self.assertTrue(retry_path(self.item).exists())
-            self.assertContains(response, "PDF report is being generated")
-            self.assertNotContains(response, f'hx-post="{url}"')
-            self.assertTrue(response.context["dashboard"].poll)
-
-            self.client.post(url, HTTP_HX_REQUEST="true")  # already on its way: not queued twice
-            enqueue.assert_called_once()
-
-        # no result within the wait: failed again, also without a marker (e.g. the worker was killed)
+        # no result within the wait: failed, also without a marker (e.g. the worker was killed)
+        failure_path(self.item).unlink()
         later = timezone.now() + timedelta(seconds=PDF_PENDING_SECONDS + 1)
         self.assertEqual(pdf_state(self.item, now=later), "failed")
+        # an admin renders it again (generate_validation_pdf): the marker goes
         record_pdf_failure(self.item.pk, "OSError: renderer unavailable")
         with patch("apps.ifc_validation_bff.report.pdf.render_pdf", return_value=b"%PDF-example"):
             generate_pdf(self.item.pk)
         self.assertEqual(pdf_state(self.item), "ready")
-        self.assertFalse(failure_path(self.item).exists() or retry_path(self.item).exists())
+        self.assertFalse(failure_path(self.item).exists())
 
     def test_failure_marker_belongs_to_one_validation_run_and_is_removed_with_the_file(self):
         record_pdf_failure(self.item.pk, "time limit exceeded")

@@ -55,14 +55,13 @@ class AttributeValue:
 
 @dataclass(frozen=True, slots=True)
 class Omitted:
-    """Count the list items that are not shown, and tell whether the database still holds them."""
+    """Count the list items that are not shown."""
 
     count: int
-    stored: bool
 
     @property
     def text(self) -> str:
-        return f"… and {self.count:,} more" + ("" if self.stored else " (full list not stored)")
+        return f"… and {self.count:,} more"
 
 
 @dataclass(frozen=True, slots=True)

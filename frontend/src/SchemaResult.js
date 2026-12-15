@@ -24,7 +24,7 @@ function coerceToStr(v) {
   return JSON.stringify(v);
 }
 
-export default function SchemaResult({ summary, count, content, status, instances }) {
+export default function SchemaResult({ summary, count, content, status, instances, outcomeLimit }) {
   const [data, setRows] = React.useState([])
   const [grouped, setGrouped] = useState([])
   const [page, setPage] = useState(0);  
@@ -144,6 +144,7 @@ export default function SchemaResult({ summary, count, content, status, instance
                       { partialResultsOnly(rows) &&
                         <div>
                           ⓘ Note: a high number of occurrences were identified. Only the first {rows.length.toLocaleString()} occurrences are displayed below.
+                          {rows[0].constraint_type === 'schema' && outcomeLimit ? ` For performance reasons, at most ${outcomeLimit.toLocaleString()} occurrences are counted per schema error and entity type.` : ''}
                           <br />
                           <br />
                         </div>

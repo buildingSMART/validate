@@ -14,9 +14,9 @@ test('an entity type with a count is shown with the number of times', () => {
 });
 
 test('other lists are shown as before, also when they end with the number left out', () => {
-  expect(shown({ value: ['a', 'b', '… and 5 more (full list not stored)'] }))
-    .toBe('["a","b","… and 5 more (full list not stored)"]');
-  expect(shown({ oneOf: ['IfcWall', '… and 15 more (full list not stored)'] }))
-    .toBe('One of:IfcWall… and 15 more (full list not stored)');
+  expect(shown({ value: ['a', 'b', '… and 5 more'] }))
+    .toBe('["a","b","… and 5 more"]');
+  expect(shown({ oneOf: ['IfcWall', '… and 15 more'] }))
+    .toBe('One of:IfcWall… and 15 more');
   expect(shown({ value: 'IfcWall' })).toBe('IfcWall');
 });
