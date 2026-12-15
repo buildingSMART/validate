@@ -8,7 +8,6 @@ from dataclasses import replace
 from django.conf import settings
 from django.db.models import Count, F, Window
 from django.db.models.functions import RowNumber
-from django.utils import timezone
 
 from apps.ifc_validation_models.models import Model, ValidationOutcome, ValidationRequest, ValidationTask, WhiteListEntry
 from ..report.gherkin_lookup import get_feature_description, get_feature_url
@@ -167,7 +166,7 @@ def dashboard_options(query) -> DashboardOptions:
 
 
 def load_dashboard(user, options: DashboardOptions):
-    from ..report.pdf import artifact_path
+    from ..report.pdf import pdf_state
 
     requests = ValidationRequest.objects.filter(created_by=user, deleted=False)
     count = requests.count()
@@ -177,13 +176,12 @@ def load_dashboard(user, options: DashboardOptions):
 
     def materialize(item):
         summary = load_model_summary(item)
-        ready = item.has_final_status and not item.file_removed and artifact_path(item).is_file()
-        pending = bool(item.has_final_status and not item.file_removed and not ready and item.completed and
-                       (timezone.now() - item.completed).total_seconds() < 300)
+        pdf = pdf_state(item)
         return DashboardEntry(summary.request_id, summary.file_name, summary.created, summary.status, summary.progress,
                               summary.header_status, bool(summary.header.get("validation_errors")),
                               summary.signatures_status, summary.syntax_status, summary.schema_status,
-                              summary.normative_status, summary.industry_status, ready, pending)
+                              summary.normative_status, summary.industry_status,
+                              pdf == "ready", pdf == "pending", pdf == "failed")
 
     ids = [ValidationRequest.to_private_id(id) for id in options.selected if re.fullmatch(r"r\d{1,20}", id)]
     selected = tuple(item.public_id for item in requests.filter(pk__in=ids).order_by("id") if can_delete(item.status, item.progress))

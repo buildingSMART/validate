@@ -143,15 +143,20 @@
                   >
                     {% material_icon 'FileDownload' %}
                   </a>
+                {% elif entry.pdf_failed %}
+                  {# A final state: nothing polls for it. #}
+                  <span class="pdf-failed" role="img" aria-label="PDF report could not be generated for {{ entry.file_name }}" title="PDF report could not be generated">
+                    {% material_icon 'Error' %}
+                  </span>
                 {% else %}
                   <button
                     class="icon-button"
                     type="button"
                     disabled
                     aria-label="PDF report not available for {{ entry.file_name }}"
-                    title="PDF report has not been generated yet"
+                    title="{% if entry.pdf_pending %}PDF report is being generated{% else %}PDF report has not been generated yet{% endif %}"
                   >
-                    {% material_icon 'FileDownload' %}
+                    {% material_icon entry.pdf_pending|yesno:'HourglassBottom,FileDownload' %}
                   </button>
                 {% endif %}
               </td>

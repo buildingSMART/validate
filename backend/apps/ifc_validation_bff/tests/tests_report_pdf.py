@@ -1,18 +1,31 @@
 from copy import deepcopy
 from dataclasses import replace
+from datetime import timedelta
 from io import BytesIO
+import json
 from pathlib import Path
 import tempfile
+import time
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.db.models import JSONField, Value
 from django.template.loader import render_to_string
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from pypdf import PdfReader
 import pymupdf
 
-from apps.ifc_validation_models.models import ValidationRequest, WhiteListEntry, WhiteListQueryFragment, set_user_context
-from apps.ifc_validation_bff.report.pdf import artifact_path, generate_pdf, load_full_report, render_pdf, static_asset_uri
+from apps.ifc_validation_models.models import (
+    ValidationOutcome, ValidationRequest, ValidationTask, WhiteListEntry, WhiteListQueryFragment, set_user_context,
+)
+from apps.ifc_validation.tasks.configs import task_registry
+from apps.ifc_validation.tasks.context import TaskContext
+from apps.ifc_validation.tasks.processing.schema import process_schema
+from apps.ifc_validation_bff.report.pdf import (
+    PDF_PENDING_SECONDS, artifact_path, failure_path, generate_pdf, load_full_report, pdf_state, record_pdf_failure,
+    render_pdf, static_asset_uri,
+)
 from apps.ifc_validation_bff.datamodel.load import load_dashboard, load_report
 from apps.ifc_validation_bff.datamodel.ui import DashboardOptions
 from .report_cases import CASES
@@ -247,3 +260,185 @@ class ReportPDFTests(TestCase):
                 generate_validation_report, 'retry') as retry:
             self.assertIsNone(generate_validation_report.run(self.item.pk))
             retry.assert_not_called()
+
+    def dashboard_entry(self, user=None):
+        dashboard = load_dashboard(user or self.alice, DashboardOptions(per_page=25))
+        return dashboard, next(entry for entry in dashboard.entries if entry.request_id == self.item.public_id)
+
+    def test_values_stored_before_the_size_limit_render_quickly_and_are_counted_per_type(self):
+        # Three rows of about 1 MB each, as the checks on absent entities stored them before
+        # they reported a count. The model field shortens what it saves, so write past it.
+        case = deepcopy(CASES[5])
+        expected = "There must be less than 1 instance(s) of .IfcFaceOuterBound. ^excluding subtypes^"
+        case["tasks"] = [dict(type="INDUSTRY", outcomes=[
+            dict(feature="IFC431 - Entities in scope", severity=3, expected=expected, observed={"value": []})
+            for _ in range(3)])]
+        request = create_case(case, self.alice)
+        for number, outcome in enumerate(ValidationOutcome.objects.filter(validation_task__request=request).order_by("id")):
+            instances = [f"IfcFaceOuterBound(#{100000 + i})" for i in range(40000 + number)]
+            ValidationOutcome.objects.filter(pk=outcome.pk).update(
+                observed=Value({"value": instances}, output_field=JSONField()))
+        stored = ValidationOutcome.objects.filter(validation_task__request=request).order_by("id")
+        self.assertEqual([len(outcome.observed["value"]) for outcome in stored], [40000, 40001, 40002])
+        self.assertGreater(len(str(stored[0].observed)), 1_000_000)
+
+        started = time.perf_counter()
+        payload = render_pdf(load_full_report(request))
+        self.assertLess(time.perf_counter() - started, 30)
+        text = " ".join("".join(page.get_text() for page in pymupdf.open(stream=payload, filetype="pdf")).split())
+        for count in ("40,000", "40,001", "40,002"):
+            self.assertIn(f"IfcFaceOuterBound ({count} times)", text)
+        self.assertNotIn("IfcFaceOuterBound(#", text)
+
+        # the web report uses the same interpretation
+        self.login_as(self.alice)
+        response = self.client.get(f"/v2/report_industry/{request.public_id}")
+        self.assertContains(response, "(40,001 times)")
+        self.assertNotContains(response, "IfcFaceOuterBound(#")
+        self.assertLess(len(response.content), 200_000)
+
+    def test_values_shortened_when_stored_are_shown_with_their_count_and_total(self):
+        case = deepcopy(CASES[5])
+        case["tasks"] = [dict(type="NORMATIVE_IA", outcomes=[
+            dict(feature="IFC102 - Absence of deprecated entities", severity=4,
+                 expected="There must be less than 1 instance(s) of .IfcFace. ^excluding subtypes^",
+                 observed={"entity": "IfcFace", "count": 1234}),
+            dict(feature="SIZ001 - Long lists", severity=4, expected={"oneOf": [f"Ifc{i}" for i in range(65)]},
+                 observed={"value": [f"item-{i}" for i in range(85)]}),
+            dict(feature="SIZ002 - Long text", severity=4, expected="short", observed="x" * 50000),
+        ])]
+        request = create_case(case, self.alice)
+        stored = {outcome.feature[:6]: outcome for outcome in ValidationOutcome.objects.filter(validation_task__request=request)}
+        self.assertEqual(stored["IFC102"].observed, {"entity": "IfcFace", "count": 1234})
+        self.assertEqual((len(stored["SIZ001"].observed["value"]), stored["SIZ001"].observed["total"]), (50, 85))
+        self.assertEqual((len(stored["SIZ001"].expected["oneOf"]), stored["SIZ001"].expected["total"]), (50, 65))
+        marker = "… [shortened: 50,000 characters]"
+        self.assertEqual(stored["SIZ002"].observed, "x" * (4000 - len(marker)) + marker)
+
+        html = render_to_string("report/page.html", {"pdf": True, "document": load_full_report(request),
+                                                     "report": load_full_report(request).file})
+        text = " ".join(pymupdf.open(stream=render_pdf(load_full_report(request)), filetype="pdf")[0].get_text().split())
+        self.assertIn("Report overview", text)
+        for fragment in ("(1,234 times)", "… and 35 more", "… and 15 more", "… [shortened: 50,000 characters]"):
+            self.assertIn(fragment, html)
+
+    def test_capped_schema_outcomes_are_counted_up_to_the_limit_with_a_note(self):
+        case = deepcopy(CASES[5])
+        case["tasks"] = [dict(type="SCHEMA", status_reason=""), dict(type="PREREQ")]  # the old UI's schema page also reads PREREQ
+        request = create_case(case, self.alice)
+        output = [json.dumps({"level": "error", "type": "schema", "attribute": "IfcWall.ContainedInStructure",
+                              "instance": {"id": 1000 + i, "type": "IfcWall"}, "message": f"Instance error {i}"})
+                  for i in range(250)]
+        process_schema(TaskContext(config=task_registry[ValidationTask.Type.SCHEMA], request=request,
+                                   task=request.tasks.get(type="SCHEMA"), file_path="", result={"output": output, "success": False, "valid": False}))
+        self.assertEqual(ValidationOutcome.objects.filter(validation_task__request=request).count(), 100)
+
+        self.login_as(self.alice)
+        web = self.client.get(f"/v2/report_schema/{request.public_id}").content.decode()
+        document = load_full_report(request)
+        pdf = render_to_string("report/page.html", {"pdf": True, "document": document, "report": document.file})
+        self.assertIn("occurred 100 times", web)
+        self.assertIn("at most 100 occurrences are counted per schema error and entity type", web)
+        # the PDF counts schema groups after its own cap of ten (see build_full_report) and says so in its overview
+        self.assertIn("occurred 10 times", pdf)
+        self.assertIn("the maximum number of outcomes per rule is limited to 10", pdf)
+        for html in (web, pdf):
+            self.assertIn("Instance error 9", html)
+            self.assertNotIn("Instance error 10", html)  # ten rows are shown
+
+        legacy = self.client.get(f"/api/report/{request.public_id}?type=schema").json()["results"]["schema"]
+        self.assertEqual((legacy["outcome_limit"], legacy["counts"]), (100, [{"Schema - IfcWall.ContainedInStructure": 100}]))
+
+    def test_the_schema_note_shows_only_where_the_limit_was_reached(self):
+        def report(constraint, attribute, *, cap=True):
+            request = create_case(deepcopy(CASES[5]) | dict(tasks=[dict(type="SCHEMA", status_reason="")]), self.alice)
+            output = [json.dumps({"level": "error", "type": constraint, "attribute": attribute,
+                                  "instance": {"id": 1000 + i, "type": "IfcShapeModel"}, "message": f"Instance error {i}"})
+                      for i in range(250)]
+            context = TaskContext(config=task_registry[ValidationTask.Type.SCHEMA], request=request,
+                                  task=request.tasks.get(type="SCHEMA"), file_path="", result={"output": output, "success": False, "valid": False})
+            if cap:
+                process_schema(context)
+            else:
+                with patch("apps.ifc_validation.tasks.processing.schema.SCHEMA_MAX_OUTCOMES_PER_GROUP", 0):
+                    process_schema(context)
+            return self.client.get(f"/v2/report_schema/{request.public_id}").content.decode()
+
+        self.login_as(self.alice)
+        note = "at most 100 occurrences are counted per schema error and entity type"
+        # every kind of schema error is capped, not only the 'schema' constraint type
+        capped = report("entity_rule", "IfcShapeModel.WR11")
+        self.assertIn("occurred 100 times", capped)
+        self.assertIn(note, capped)
+        # a report validated before the cap keeps its full count, which the note would contradict
+        uncapped = report("schema", "IfcProduct.ContainedInStructure", cap=False)
+        self.assertIn("occurred 250 times", uncapped)
+        self.assertNotIn(note, uncapped)
+
+    def test_failed_pdf_is_a_final_state(self):
+        ValidationRequest.objects.filter(pk=self.item.pk).update(completed=timezone.now())
+        self.item.refresh_from_db()
+        dashboard, entry = self.dashboard_entry()
+        self.assertEqual((entry.pdf_ready, entry.pdf_pending, entry.pdf_failed), (False, True, False))
+        self.assertTrue(dashboard.poll)
+
+        record_pdf_failure(self.item.pk, "time limit exceeded")
+        self.assertIn("time limit exceeded", failure_path(self.item).read_text())
+        self.assertEqual(pdf_state(self.item), "failed")
+        dashboard, entry = self.dashboard_entry()
+        self.assertEqual((entry.pdf_ready, entry.pdf_pending, entry.pdf_failed), (False, False, True))
+        self.login_as(self.alice)
+        page = self.client.get("/v2/dashboard?per_page=25")
+        self.assertContains(page, "PDF report could not be generated")
+        self.assertFalse(page.context["dashboard"].poll)
+
+        # no result within the wait: failed, also without a marker (e.g. the worker was killed)
+        failure_path(self.item).unlink()
+        later = timezone.now() + timedelta(seconds=PDF_PENDING_SECONDS + 1)
+        self.assertEqual(pdf_state(self.item, now=later), "failed")
+        # an admin renders it again (generate_validation_pdf): the marker goes
+        record_pdf_failure(self.item.pk, "OSError: renderer unavailable")
+        with patch("apps.ifc_validation_bff.report.pdf.render_pdf", return_value=b"%PDF-example"):
+            generate_pdf(self.item.pk)
+        self.assertEqual(pdf_state(self.item), "ready")
+        self.assertFalse(failure_path(self.item).exists())
+
+    def test_failure_marker_belongs_to_one_validation_run_and_is_removed_with_the_file(self):
+        record_pdf_failure(self.item.pk, "time limit exceeded")
+        old_marker = failure_path(self.item)
+        self.item.mark_as_initiated()
+        self.assertIsNone(pdf_state(self.item))  # being validated again
+        record_pdf_failure(self.item.pk, "stale result")  # ignored: there is no finished run
+        self.item.mark_as_completed()
+        self.assertNotEqual(failure_path(self.item), old_marker)
+        self.assertEqual(pdf_state(self.item), "pending")
+        record_pdf_failure(self.item.pk, "time limit exceeded")
+        self.login_as(self.alice)
+        self.client.post(f"/v2/delete/{self.item.public_id}", HTTP_HX_REQUEST="true")
+        self.assertFalse(old_marker.exists() or failure_path(self.item).exists())
+
+    @patch("apps.ifc_validation_models.decorators.set_django_system_user_context")
+    def test_task_records_the_failure_when_it_gives_up(self, context):
+        from celery.exceptions import SoftTimeLimitExceeded
+        from apps.ifc_validation.tasks.report_tasks import generate_validation_report
+        ValidationRequest.objects.filter(pk=self.item.pk).update(completed=timezone.now())
+        self.item.refresh_from_db()
+        failure = OSError("renderer unavailable")
+        with patch("apps.ifc_validation_bff.report.pdf.generate_pdf", side_effect=failure), patch.object(
+                generate_validation_report, "retry", side_effect=RuntimeError("retry requested")):
+            with self.assertRaises(RuntimeError):
+                generate_validation_report.run(self.item.pk)
+            self.assertEqual(pdf_state(self.item), "pending")  # a retry is on its way
+            generate_validation_report.push_request(retries=generate_validation_report.max_retries)
+            try:
+                with self.assertRaises(RuntimeError):
+                    generate_validation_report.run(self.item.pk)
+            finally:
+                generate_validation_report.pop_request()
+        self.assertEqual(pdf_state(self.item), "failed")
+        self.assertIn("OSError: renderer unavailable", failure_path(self.item).read_text())
+        failure_path(self.item).unlink()
+        with patch("apps.ifc_validation_bff.report.pdf.generate_pdf", side_effect=SoftTimeLimitExceeded()):
+            self.assertIsNone(generate_validation_report.run(self.item.pk))
+        self.assertEqual(pdf_state(self.item), "failed")
+        self.assertIn("time limit exceeded", failure_path(self.item).read_text())
