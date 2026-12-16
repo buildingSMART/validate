@@ -52,8 +52,8 @@ implementers by providing an improved assessment of IFC exports.
 | GRF007 | v2           | v1.0.4                     |
 | IFC102 | v6           | v1.0.6                     |
 | IFC106 | v1           | v1.0.1                     |
-| IFC430 | v3           | v1.0.6                     |
-| IFC431 | v3           | v1.0.6                     |
+| IFC430 | v4           | v1.0.7                     |
+| IFC431 | v4           | v1.0.7                     |
 | PSE001 | v4           | v1.0.6                     |
 | RFT000 | v1           | v1.0.4                     |
 
