@@ -118,6 +118,7 @@ main.ui-content { max-width: none; width: auto; padding: 0; margin: 0; flex: 1; 
 .signature-status[data-status=v] { color: #2ab672; }
 .signature-status[data-status=i] { color: #d32f2f; }
 .pdf-download { color: var(--blue); }
+.pdf-failed { display: inline-flex; vertical-align: middle; color: #8d1515; }
 .header-warning { color: #ed6c02; margin-left: 8px; }
 .header-warning .material-icon { margin-left: 0; }
 .dashboard-pagination { display: flex; justify-content: end; align-items: center; gap: 1em; padding: 1em 0; }

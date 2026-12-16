@@ -8,5 +8,8 @@
     {% for item in value.values %}
       <li>{{ item }}</li>
     {% endfor %}
+    {% if value.omitted %}
+      <li>{{ value.omitted.text }}</li>
+    {% endif %}
   </ul>
 </div>

@@ -17,6 +17,9 @@ from ..datamodel.load import load_model_summary, load_report
 
 RENDER_VERSION = '1'
 
+# How long after completion the dashboard still waits for the PDF.
+PDF_PENDING_SECONDS = 300
+
 
 def artifact_path(request):
     # A new validation run has a new identity; an older PDF is never advertised.
@@ -26,11 +29,50 @@ def artifact_path(request):
     return root / request.public_id / f'{digest}.pdf'
 
 
+def failure_path(request):
+    """Marker written when rendering gave up; next to the PDF, so it shares its identity and lifetime."""
+    return artifact_path(request).with_suffix('.failed')
+
+
+def pdf_state(request, now=None):
+    """
+    'ready', 'pending' or 'failed' for a request that can have a PDF; None while it is still
+    being validated or after its file was removed.
+
+    'failed' is final, until an admin renders it again (generate_validation_pdf). It also covers
+    a rendering that left no marker (its worker was killed, or it ran before the marker existed)
+    once the wait is over, so the dashboard never waits forever.
+    """
+    if not request.has_final_status or request.file_removed:
+        return None
+    if artifact_path(request).is_file():
+        return 'ready'
+    if failure_path(request).is_file():
+        return 'failed'
+    now = now or timezone.now()
+    waiting = request.completed and (now - request.completed).total_seconds() < PDF_PENDING_SECONDS
+    return 'pending' if waiting else 'failed'
+
+
+def record_pdf_failure(request_id, reason):
+    """Leave the failure marker for the current run of this request. Never raises: it is bookkeeping."""
+    try:
+        request = ValidationRequest.objects.filter(pk=request_id, deleted=False).first()
+        if request is None or not request.has_final_status or request.file_removed:
+            return
+        marker = failure_path(request)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(f'{timezone.now().isoformat()} {reason}\n')
+    except OSError:
+        pass
+
+
 def remove_pdf(request):
     folder = artifact_path(request).parent
     if folder.exists():
-        for path in folder.glob('*.pdf'):
-            path.unlink(missing_ok=True)
+        for pattern in ('*.pdf', '*.failed'):
+            for path in folder.glob(pattern):
+                path.unlink(missing_ok=True)
 
 
 def load_full_report(request):
@@ -99,4 +141,5 @@ def generate_pdf(request_id, *, force=False):
         finally:
             if temporary:
                 temporary.unlink(missing_ok=True)
+        failure_path(current).unlink(missing_ok=True)
     return target

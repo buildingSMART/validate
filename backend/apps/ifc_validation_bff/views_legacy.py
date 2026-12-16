@@ -27,7 +27,7 @@ from .step_lines import add_step_lines, can_view_step_lines
 from core.settings import MEDIA_ROOT, MAX_FILES_PER_UPLOAD
 from core.settings import DEVELOPMENT, PREVIEW
 from core.settings import LOGIN_URL, USE_WHITELIST 
-from core.settings import MAX_OUTCOMES_PER_RULE
+from core.settings import MAX_OUTCOMES_PER_RULE, SCHEMA_MAX_OUTCOMES_PER_GROUP
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +96,7 @@ def create_redirect_response(login=True, dashboard=False):
     })
 
 from .report.gherkin_lookup import get_feature_description, get_feature_filename, get_feature_url
+from .report.value_formatting import legacy_json_value, legacy_syntax_message, reports_instance_count, shorten_for_view
 from apps.ifc_validation_bff.status import status_combine
 
 
@@ -443,6 +444,7 @@ def report(request, id: str):
                 line_re = re.compile(r"^On line (\d+) column (\d+).*")
                 for outcome in task.outcomes.all():
                     m = line_re.match(outcome.observed or "")
+                    msg = f"expected: {outcome.expected}, observed: {outcome.observed}" if getattr(outcome, 'expected', None) is not None else outcome.observed
                     syntax_results.append({
                         "id": outcome.public_id,
                         "lineno": m.group(1) if m else None,
@@ -450,7 +452,7 @@ def report(request, id: str):
                         "severity": outcome.severity,
                         "severity_pre_allowlist": outcome.severity_in_db,
                         "allowlisted": outcome.is_whitelisted, 
-                        "msg": f"expected: {outcome.expected}, observed: {outcome.observed}" if getattr(outcome, 'expected', None) is not None else outcome.observed,
+                        "msg": legacy_syntax_message(msg, bool(m)) if isinstance(msg, str) else msg,
                         "task_id": outcome.validation_task_public_id,
                     })
             logger.info('Fetching and mapping syntax done.')
@@ -475,7 +477,7 @@ def report(request, id: str):
                     "severity": outcome.severity,
                     "severity_pre_allowlist": outcome.severity_in_db,
                     "allowlisted": outcome.is_whitelisted, 
-                    "msg": outcome.observed,
+                    "msg": shorten_for_view(outcome.observed),
                     "task_id": outcome.validation_task_public_id
                 }
 
@@ -537,6 +539,11 @@ def report(request, id: str):
                  for t in tasks)
                  
             for outcome in all_feature_outcomes:
+
+                # What is sent is shortened like in the HTML report (also in str(outcome) below);
+                # the outcome is not saved.
+                outcome.observed = legacy_json_value(outcome.observed, count_instances=reports_instance_count(outcome.expected))
+                outcome.expected = legacy_json_value(outcome.expected)
 
                 mapped = {
                     "id": outcome.public_id,
@@ -624,6 +631,7 @@ def report(request, id: str):
             "schema": {
                 "counts": [schema_results_count],
                 "results": schema_results,
+                "outcome_limit": SCHEMA_MAX_OUTCOMES_PER_GROUP,
             },
             "bsdd_results": bsdd_results,
             "norm_rules": {

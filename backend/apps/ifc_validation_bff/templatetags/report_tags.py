@@ -5,8 +5,8 @@ from django import template
 from django.template.loader import render_to_string
 
 from ..datamodel.report import (
-    AlignmentMeasurement, AllowedValues, AttributeValue, EntityReference, GuidCharacters,
-    GuidLength, InstanceReference, SchemaIdentifier, UnrecognizedValue,
+    AlignmentMeasurement, AllowedValues, AttributeValue, EntityCount, EntityReference,
+    GuidCharacters, GuidLength, InstanceReference, SchemaIdentifier, UnrecognizedValue,
 )
 
 register = template.Library()
@@ -39,9 +39,17 @@ def signature_label(value):
 
 
 @register.simple_tag
+def schema_outcome_limit():
+    """How many occurrences of a schema error are stored per entity type; 0 when there is no limit."""
+    from django.conf import settings
+    from core.settings import SCHEMA_MAX_OUTCOMES_PER_GROUP
+    return getattr(settings, "SCHEMA_MAX_OUTCOMES_PER_GROUP", SCHEMA_MAX_OUTCOMES_PER_GROUP)
+
+
+@register.simple_tag
 def rule_value(value):
     templates = {
-        AttributeValue: "attribute", AllowedValues: "choices", EntityReference: "entity",
+        AttributeValue: "attribute", AllowedValues: "choices", EntityReference: "entity", EntityCount: "entity_count",
         InstanceReference: "instance", SchemaIdentifier: "schema", GuidCharacters: "guid_characters",
         GuidLength: "guid_length", AlignmentMeasurement: "measurement", UnrecognizedValue: "unknown",
     }
@@ -76,7 +84,9 @@ def rule_export(group):
 
     def text(value):
         if isinstance(value, AllowedValues):
-            return ", ".join(value.values)
+            return ", ".join((*value.values, *([value.omitted.text] if value.omitted else [])))
+        if isinstance(value, EntityCount):
+            return f"{value.name} ({value.times})"
         return unescape(strip_tags(rule_value(value))).strip()
 
     columns = ["Severity", "Id", "Entity", "Expected", "Observed"]

@@ -12,7 +12,7 @@ from .logger import logger
 @shared_task(bind=True, max_retries=2, soft_time_limit=120, time_limit=150, acks_late=False)
 @requires_django_user_context
 def generate_validation_report(self, request_id):
-    from apps.ifc_validation_bff.report.pdf import generate_pdf
+    from apps.ifc_validation_bff.report.pdf import generate_pdf, record_pdf_failure
 
     try:
         path = generate_pdf(request_id)
@@ -20,6 +20,10 @@ def generate_validation_report(self, request_id):
     except SoftTimeLimitExceeded:
         # A report that does not render within the limit will not render on a retry either.
         logger.warning(f"PDF for validation request {request_id} exceeded the time limit; not retrying.")
+        record_pdf_failure(request_id, "time limit exceeded")
         return None
     except Exception as error:
+        if self.request.retries >= self.max_retries:
+            # the last attempt: retry() below re-raises the error instead of queueing again
+            record_pdf_failure(request_id, f"{type(error).__name__}: {error}"[:500])
         raise self.retry(exc=error, countdown=30 * (self.request.retries + 1))

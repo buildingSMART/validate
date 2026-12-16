@@ -1,5 +1,5 @@
 # BUILD image
-FROM node:25-alpine AS build
+FROM node:26.14-alpine3.24 AS build
 
 RUN apk upgrade --no-cache && \
     apk update && \
@@ -28,10 +28,11 @@ RUN npm install && \
     rm -rf node_modules
 
 # RUN image
-FROM nginx:1.29-alpine3.23-slim AS run
+FROM nginx:1.31.10-alpine3.24-slim AS run
 
 # install certbot
 RUN set -ex && \
+    apk upgrade --no-cache && \
     apk add --update --no-cache python3 py3-pip certbot && \
     pip install certbot certbot-nginx --break-system-packages
 
