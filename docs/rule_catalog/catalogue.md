@@ -12,7 +12,7 @@ The Validation Service utilizes semantic versioning as follows:
 Individual gherkin rules are versioned with a single digit.
 
 Rule versions are incremented for any change in validation behavior.
- 
+
 Rule versions are not incremented for inor revisions such as
 corrections of typos.
 
@@ -44,25 +44,39 @@ implementers by providing an improved assessment of IFC exports.
 
 | Rule   | rule version | Validation Service version |
 |--------|--------------|----------------------------|
-| ALB023 | v3     | v1.0.5                     |
-| ALS005 | v4     | v1.0.5                     |
-| ALS006 | v2     | v1.0.5                     | 
-| GRF004 | v2     | v1.0.4                     |
-| GRF005 | v2     | v1.0.4                     |
-| GRF007 | v2 | v1.0.4 |
-| IFC102 | v6 | v1.0.6 |
-| IFC106 | v1| v1.0.1|
-| IFC430 | v3| v1.0.6|
-| IFC431 | v3| v1.0.6|
-| PSE001 | v4| v1.0.6|
-| RFT000 | v1| v1.0.4|
+| ALB023 | v3           | v1.0.5                     |
+| ALS005 | v4           | v1.0.5                     |
+| ALS006 | v2           | v1.0.5                     | 
+| GRF004 | v2           | v1.0.4                     |
+| GRF005 | v2           | v1.0.4                     |
+| GRF007 | v2           | v1.0.4                     |
+| IFC102 | v6           | v1.0.6                     |
+| IFC106 | v1           | v1.0.1                     |
+| IFC430 | v3           | v1.0.6                     |
+| IFC431 | v3           | v1.0.6                     |
+| PSE001 | v4           | v1.0.6                     |
+| RFT000 | v1           | v1.0.4                     |
 
 #### New rules introduced in major version 2.0.0
 
-| Rule   | description                     |
-|--------|---------------------------------|
-| IFC230 | IFC2X3 CoordinationView MVD|
-| IFC400 | IFC4 ReferenceView MVD|
-| PJS004 | unit definitions for properties |
-| ... | |
+| Rule   | description                      |
+|--------|----------------------------------|
+| IFC230 | IFC2X3 CoordinationView MVD      |
+| IFC400 | IFC4 ReferenceView MVD           |
+| PJS004 | Unit definitions for properties  |
+| PSE003 | Absence of deprecated properties |
+| RFT001 | Referent nesting                 |
+
+#### Rule fixes incorporated in major version 2.0.0
+
+| Rule   | rule version | Notes                              |
+|--------|--------------|------------------------------------|
+| GEM002 | v3           |                                    |
+| GEM004 | v4           |                                    |
+| GRF002 | v1           | change in feature description only |
+| GRF004 | v3           |                                    |
+| GRF005 | v3           |                                    |
+| GRF008 | v2           |                                    |
+| IFC102 | v7           |                                    |
+
 
