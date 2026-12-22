@@ -52,6 +52,8 @@ implementers by providing an improved assessment of IFC exports.
 | GRF007 | v2           | v1.0.4                     |
 | IFC102 | v6           | v1.0.6                     |
 | IFC106 | v1           | v1.0.1                     |
+| IFC230 | v1| v1.0.7.1 |
+| IFC400 | v1| v1.0.7.1 |
 | IFC430 | v4           | v1.0.7                     |
 | IFC431 | v4           | v1.0.7                     |
 | PSE001 | v4           | v1.0.6                     |
@@ -61,8 +63,6 @@ implementers by providing an improved assessment of IFC exports.
 
 | Rule   | description                      |
 |--------|----------------------------------|
-| IFC230 | IFC2X3 CoordinationView MVD      |
-| IFC400 | IFC4 ReferenceView MVD           |
 | PJS004 | Unit definitions for properties  |
 | PSE003 | Absence of deprecated properties |
 | RFT001 | Referent nesting                 |
