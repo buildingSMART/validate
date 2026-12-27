@@ -13,6 +13,7 @@ services:
             - 80:80
             - 443:443
         environment:
+            FRONTEND_MODE: ${FRONTEND_MODE:-htmx}
             CERTBOT_DOMAIN: ${CERTBOT_DOMAIN}
             CERTBOT_EMAIL: ${CERTBOT_EMAIL}
         volumes:
@@ -40,6 +41,7 @@ services:
         ports:
             - 8000:8000
         environment:
+            FRONTEND_MODE: ${FRONTEND_MODE:-htmx}
             PUBLIC_URL: ${PUBLIC_URL} # for IAM links
             ENV: ${ENV}
             DEBUG: ${DEBUG}
@@ -92,6 +94,8 @@ services:
             CELERY_TASK_TIME_LIMIT: ${CELERY_TASK_TIME_LIMIT}
             TASK_TIMEOUT_LIMIT: ${TASK_TIMEOUT_LIMIT}
             CELERY_CONCURRENCY: ${CELERY_CONCURRENCY}
+            MODEL_STATISTIC_BATCH_SIZE: ${MODEL_STATISTIC_BATCH_SIZE:-100}
+            MODEL_STATISTIC_CPU_THRESHOLD: ${MODEL_STATISTIC_CPU_THRESHOLD:-50}
             DJANGO_DB: ${DJANGO_DB}
             DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY}
             DJANGO_DB_BULK_CREATE_BATCH_SIZE: ${DJANGO_DB_BULK_CREATE_BATCH_SIZE}

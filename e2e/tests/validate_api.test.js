@@ -147,7 +147,7 @@ test.describe('API - ValidationRequest', () => {
         expect(await response.json()).toStrictEqual(
         {
             file: [ "The submitted data was not a file. Check the encoding type on the form." ], 
-            file_name: [ "This field is required." ]
+            file_name: [ "This field may not be blank." ]
         });
     });
 

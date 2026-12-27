@@ -1,5 +1,5 @@
 # BUILD image
-FROM node:25-alpine AS build
+FROM node:26.14-alpine3.24 AS build
 
 RUN apk upgrade --no-cache && \
     apk update && \
@@ -28,10 +28,11 @@ RUN npm install && \
     rm -rf node_modules
 
 # RUN image
-FROM nginx:1.29-alpine3.23-slim AS run
+FROM nginx:1.31.10-alpine3.24-slim AS run
 
 # install certbot
 RUN set -ex && \
+    apk upgrade --no-cache && \
     apk add --update --no-cache python3 py3-pip certbot && \
     pip install certbot certbot-nginx --break-system-packages
 
@@ -39,7 +40,9 @@ RUN set -ex && \
 ADD --chmod=777 ./docker/frontend/docker-entrypoint.d/ /docker-entrypoint.d/
 
 # copy default nginx config template
-ADD --chmod=777 ./docker/frontend/nginx/default.conf.template /etc/nginx/templates/default.conf.template
+ADD --chmod=777 ./docker/frontend/nginx/default.conf.template /etc/nginx/frontend.conf.template
+
+ENV FRONTEND_MODE=htmx NGINX_ENVSUBST_FILTER=^CERTBOT_DOMAIN$
 
 # copy previously built React bundle
 COPY --from=build /app/frontend/build /app/frontend

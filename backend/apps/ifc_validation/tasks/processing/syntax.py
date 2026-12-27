@@ -2,6 +2,8 @@
 import json
 
 from apps.ifc_validation_models.models import Model, ValidationOutcome
+from apps.ifc_validation_models.outcome_limits import limit_outcome_value
+from apps.ifc_validation_models.settings import OUTCOME_MAX_FIELD_CHARS
 from .. import TaskContext, logger, with_model
 
 
@@ -38,8 +40,10 @@ def process_syntax_outcomes(context:TaskContext):
 
         model.save(update_fields=[status_field])
         
-        # return reason for logging
-        return "No IFC syntax error(s)." if success else f"Found IFC syntax errors:\n\nConsole: \n{output}\n\nError: {error_output}"
+        # return reason for logging; the console output repeats the messages stored above, and
+        # is megabytes for an error in a file without line breaks
+        return "No IFC syntax error(s)." if success else limit_outcome_value(
+            f"Found IFC syntax errors:\n\nConsole: \n{output}\n\nError: {error_output}", max_chars=OUTCOME_MAX_FIELD_CHARS)
 
 
 def process_syntax(context:TaskContext):

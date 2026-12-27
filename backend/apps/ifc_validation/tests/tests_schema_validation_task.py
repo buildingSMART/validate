@@ -1,9 +1,18 @@
+import itertools
+import json
+from collections import Counter
+from unittest.mock import patch
+
+from django.db.models import Max
 from django.test import TransactionTestCase
 from django.contrib.auth.models import User
 
 from apps.ifc_validation_models.models import *
 
 from ..tasks import schema_validation_subtask
+from ..tasks.configs import task_registry
+from ..tasks.context import TaskContext
+from ..tasks.processing.schema import process_schema
 
 class SchemaValidationTaskTestCase(TransactionTestCase):
 
@@ -173,3 +182,94 @@ class SchemaValidationTaskTestCase(TransactionTestCase):
         for outcome in outcomes:
             self.assertEqual(outcome.severity, ValidationOutcome.OutcomeSeverity.ERROR)
             self.assertEqual(outcome.outcome_code, ValidationOutcome.ValidationOutcomeCode.SCHEMA_ERROR)
+
+    def test_long_schema_message_is_stored_within_the_size_limit(self):
+
+        SchemaValidationTaskTestCase.set_user_context()
+        request = ValidationRequest.objects.create(
+            file_name='valid_file.ifc',
+            file='valid_file.ifc',
+            size=280
+        )
+        task = ValidationTask.objects.create(request=request, type=ValidationTask.Type.SCHEMA)
+
+        # more than 50 KB: 'ifcopenshell.validate' writes out every item of a large aggregate
+        long_message = (
+            'With inverse:\n    ContainedInStructure : SET [0:1] OF IfcRelContainedInSpatialStructure FOR RelatedElements\n'
+            'Value:\n    [\n      1. #9999=IfcRelContainedInSpatialStructure(\'2PhOp9MsDAcfvRIRc4a0XY\',$,$,$,('
+            + ','.join(f'#{i}' for i in range(10, 9010)) + '),#3)\n    ]\n\nOn instance:\n    #10=IfcWall()'
+        )
+        self.assertGreater(len(long_message), 50_000)
+        short_message = 'Unsupported schema: ifc99'
+        output = [
+            json.dumps({'level': 'error', 'type': 'schema', 'attribute': 'IfcWall.ContainedInStructure',
+                        'instance': {'id': 10, 'type': 'IfcWall'}, 'message': long_message}),
+            json.dumps({'level': 'error', 'type': 'schema', 'message': short_message}),
+        ]
+        process_schema(TaskContext(
+            config=task_registry[ValidationTask.Type.SCHEMA], request=request, task=task, file_path='',
+            result={'output': output, 'success': True, 'valid': False},
+        ))
+
+        long, short = ValidationOutcome.objects.filter(validation_task=task).order_by('id')
+        marker = f'… [shortened: {len(long_message):,} characters]'
+        self.assertEqual(long.observed, long_message[:4000 - len(marker)] + marker)
+        self.assertEqual(long.instance.stepfile_id, 10)
+        self.assertEqual(json.loads(long.feature), {'type': 'schema', 'attribute': 'IfcWall.ContainedInStructure'})
+        self.assertEqual(short.observed, short_message)
+
+    # (attribute, instance type, number of messages); 403 in all
+    GROUPS = [('IfcWall.ContainedInStructure', 'IfcWall', 250), ('IfcSlab.Representation', 'IfcSlab', 3),
+              (None, 'IfcBeam', 120), (None, 'IfcColumn', 30)]
+
+    def process_groups(self, groups):
+        """Run process_schema on synthetic 'ifcopenshell.validate' output with these groups."""
+        SchemaValidationTaskTestCase.set_user_context()
+        request = ValidationRequest.objects.create(file_name='valid_file.ifc', file='valid_file.ifc', size=280)
+        task = ValidationTask.objects.create(request=request, type=ValidationTask.Type.SCHEMA)
+        ids = itertools.count(1)
+        output = [json.dumps({'level': 'error', 'type': 'schema', 'attribute': attribute,
+                              'instance': {'id': next(ids), 'type': instance_type}, 'message': f'Instance error {i}'})
+                  for attribute, instance_type, count in groups for i in range(count)]
+        reason = process_schema(TaskContext(
+            config=task_registry[ValidationTask.Type.SCHEMA], request=request, task=task, file_path='',
+            result={'output': output, 'success': False, 'valid': False},
+        ))
+        return task, reason
+
+    def test_schema_outcomes_are_capped_per_group(self):
+        task, reason = self.process_groups(self.GROUPS)
+        stored = ValidationOutcome.objects.filter(validation_task=task).select_related('instance').order_by('id')
+        groups = Counter((json.loads(o.feature)['attribute'], o.instance.ifc_type) for o in stored)
+        self.assertEqual(groups, Counter({
+            ('IfcWall.ContainedInStructure', 'IfcWall'): 100, ('IfcSlab.Representation', 'IfcSlab'): 3,
+            (None, 'IfcBeam'): 100, (None, 'IfcColumn'): 30,
+        }))
+        self.assertEqual([o.observed for o in stored][99:101], ['Instance error 99', 'Instance error 0'])  # the first rows of each group
+        self.assertEqual(ModelInstance.objects.count(), 233)  # only for the rows that are kept
+        self.assertEqual(reason, "'ifcopenshell.validate' returned 403 errors.")  # the true total
+
+    def test_no_cap_when_the_setting_is_zero(self):
+        with patch('apps.ifc_validation.tasks.processing.schema.SCHEMA_MAX_OUTCOMES_PER_GROUP', 0):
+            task, _ = self.process_groups(self.GROUPS)
+        self.assertEqual(ValidationOutcome.objects.filter(validation_task=task).count(), 403)
+
+    def test_an_allowlist_entry_covers_the_stored_occurrences_of_a_capped_group(self):
+        task, _ = self.process_groups(self.GROUPS[:1])
+        system = User.objects.get(id=1)
+
+        def allowlist(entry_id, *fragments):
+            entry = WhiteListEntry.objects.create(id=entry_id, description='test', created_by=system)
+            for i, (column, rhs) in enumerate(fragments):
+                WhiteListQueryFragment.objects.create(id=entry_id * 10 + i, whitelist_entry=entry, column=column,
+                                                      operation='CONTAINS', right_hand_side=rhs)
+            return entry
+
+        def worst():
+            outcomes = ValidationOutcome.objects.filter(validation_task=task).with_effective_severity()
+            return outcomes.aggregate(worst=Max('effective_severity'))['worst']
+
+        Column = WhiteListQueryFragment.OutcomeColumn
+        self.assertEqual(worst(), ValidationOutcome.OutcomeSeverity.ERROR)
+        allowlist(901, (Column.FEATURE, 'IfcWall.ContainedInStructure'), (Column.OBSERVED, 'Instance error'))
+        self.assertEqual(worst(), ValidationOutcome.OutcomeSeverity.PASSED)

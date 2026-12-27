@@ -71,3 +71,16 @@ You can use this token either as a Bearer token or use it as the password in com
    ```shell
    curl -X GET --location 'https://dev.validate.buildingsmart.org/api/v1/validationoutcome?request_public_id=r75257132' --header 'Authorization: Token <TOKEN>'
    ```
+
+   Long values in `expected` and `observed` are shortened when an outcome is stored:
+
+   - a list under `value` or `oneOf` holds the first 50 items, and `total` gives the original number of items;
+   - any other list holds at most 50 items, the last one being the text `… and N more`;
+   - a text holds at most 4,000 characters and ends with `… [shortened: N characters]`.
+
+   Checks on entities that must not occur (IFC102, IFC430, IFC431) report the entity type with the
+   number of instances, for example `{"entity": "IfcFace", "count": 1234}`, instead of a list of all instances.
+   Outcomes that were stored before these limits existed are returned unchanged.
+
+   Schema outcomes are stored for at most 100 occurrences of the same error on the same entity type;
+   further occurrences are not stored.

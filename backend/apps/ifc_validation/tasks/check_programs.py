@@ -89,6 +89,12 @@ def run_subprocess_wait(*popen_args, check=False, **popen_kwargs):
         raise
     retcode = process.returncode
     stdout, stderr = "".join(out_chunks), "".join(err_chunks)
+    if retcode is not None and retcode < 0:
+        # killed by a signal; -9 (SIGKILL) usually means the container hit its
+        # memory limit and the kernel OOM-killed this subprocess. Without this
+        # line such deaths are indistinguishable from ordinary failures.
+        logger.warning(f"Subprocess was killed by signal {-retcode} (likely OOM if 9); "
+                       f"peak RSS before death: {peak_rss_kb} kB")
     if check and retcode != 0:
         raise subprocess.CalledProcessError(retcode, popen_args[0], output=stdout, stderr=stderr)
     return proc_output(retcode, stdout, stderr, popen_args[0] if popen_args else [], peak_rss_kb, min_mem_available_kb)
@@ -136,8 +142,12 @@ def check_schema(context:TaskContext):
         task = context.task, 
         command = [sys.executable, "-m", "ifcopenshell.validate", "--json", "--rules", "--fields", "--recursion-limit", "10000", context.file_path]
     )
+    # 0 = no issues, 1 = issues found. On a crash 'ifcopenshell.validate' exits with -1, which
+    # arrives here as 255: then nothing is known about the file, so the task must fail.
+    if proc.returncode not in (0, 1):
+        check_proc_success_or_fail(proc, context.task)
     output = list(filter(is_schema_error, proc.stdout.split("\n")))
-    success = proc.returncode >= 0
+    success = proc.returncode == 0
     valid = len(output) == 0
     
     context.result =  {
@@ -236,8 +246,10 @@ def check_digital_signatures(context:TaskContext):
         task=context.task,
         command=[sys.executable, os.path.join(checks_dir, "signatures", "check_signatures.py"), context.file_path] 
     )
+    # the script only exits with another code than 0 when it crashes
+    check_proc_success_or_fail(proc, context.task)
     output = list(map(json.loads, filter(None, map(lambda s: s.strip(), proc.stdout.split("\n")))))
-    success = proc.returncode >= 0
+    success = proc.returncode == 0
     valid = all(m['signature'] != "invalid" for m in output)
     
     context.result = {

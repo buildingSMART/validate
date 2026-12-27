@@ -21,6 +21,11 @@ from celery.schedules import crontab
 
 load_dotenv()
 
+# react: React at / and Django/HTMX at /v2/; htmx: Django/HTMX at /.
+FRONTEND_MODE = os.getenv("FRONTEND_MODE") or "htmx"
+if FRONTEND_MODE not in ("react", "htmx"):
+    raise ImproperlyConfigured("FRONTEND_MODE must be 'react' or 'htmx'")
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 CURRENT_DIR = Path(__file__).resolve().parent
@@ -47,6 +52,12 @@ FEATURE_URL = os.getenv(
 # Max. number of outcomes shown in UI
 MAX_OUTCOMES_PER_RULE = 10
 
+# Max. number of schema outcomes stored per (type, attribute, instance type); 0 = no limit.
+# Never below MAX_OUTCOMES_PER_RULE, so a report always has its rows to show.
+SCHEMA_MAX_OUTCOMES_PER_GROUP = int(os.environ.get("SCHEMA_MAX_OUTCOMES_PER_GROUP", 100))
+if SCHEMA_MAX_OUTCOMES_PER_GROUP:
+    SCHEMA_MAX_OUTCOMES_PER_GROUP = max(SCHEMA_MAX_OUTCOMES_PER_GROUP, MAX_OUTCOMES_PER_RULE)
+
 ALLOWED_HOSTS = ["127.0.0.1", "0.0.0.0", "localhost", "backend"]
 
 if os.environ.get("DJANGO_ALLOWED_HOSTS") is not None:
@@ -67,6 +78,7 @@ INSTALLED_APPS = [
     "drf_spectacular",                   # OpenAPI/Swagger
     "drf_spectacular_sidecar",           # required for Django collectstatic discovery
     "explorer",                          # Django SQL Explorer
+    "django_prometheus",                 # HTTP metrics for Prometheus (/metrics, internal only)
     
     "django_celery_results",             # Celery result backend
     "django_celery_beat",                # Celery scheduled tasks
@@ -88,6 +100,8 @@ AUTHENTICATION_BACKENDS = (
 )
 
 MIDDLEWARE = [
+    # must be FIRST so the request timer starts before all other middleware
+    "django_prometheus.middleware.PrometheusBeforeMiddleware",
     #"django.middleware.gzip.GZipMiddleware",  # WE DO THIS IN NGINX
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -97,6 +111,8 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    # must be LAST so the response is timed after all other middleware
+    "django_prometheus.middleware.PrometheusAfterMiddleware",
 ]
 
 if DEVELOPMENT or PREVIEW:
@@ -198,6 +214,9 @@ SPECTACULAR_SETTINGS = {
     'REDOC_DIST': 'SIDECAR',
 
     # OTHER SETTINGS
+    'ENUM_NAME_OVERRIDES': {
+        'ModelStatusEnum': 'apps.ifc_validation_models.models.Model.Status',
+    }
 }
 
 ROOT_URLCONF = "core.urls"
@@ -251,7 +270,7 @@ DATABASES_ALL = {
         "OPTIONS": {
             "pool": {
                 "min_size": 2,
-                "max_size": 10,
+                "max_size": 4,  # per-process cap; swarm total = max_size × (gunicorn + celery + beat). Lowered 10→4 to stay under Postgres max_connections.
                 "max_lifetime": 600,  # recycle connections before overlay network kills them (~13 min)
             },
         },
@@ -260,6 +279,12 @@ DATABASES_ALL = {
 
 DATABASES = {"default": DATABASES_ALL[os.environ.get("DJANGO_DB", DB_SQLITE)]}
 DJANGO_DB_BULK_CREATE_BATCH_SIZE = int(os.environ.get("DJANGO_DB_BULK_CREATE_BATCH_SIZE", 1000))
+
+# Source lines of IFC instances in the report - visible to members of this group
+# only (no is_staff or superuser bypass); files above the size limit are skipped
+STEP_LINE_VIEWER_GROUP = os.environ.get("STEP_LINE_VIEWER_GROUP", "step-line-viewers")
+STEP_LINE_MAX_FILE_SIZE_MB = int(os.environ.get("STEP_LINE_MAX_FILE_SIZE_MB", 50))
+STEP_LINE_MAX_CHARS = int(os.environ.get("STEP_LINE_MAX_CHARS", 500))
 
 # SQL Explorer configuration (default)
 EXPLORER_CONNECTIONS = { 'Default': 'default' }
@@ -292,7 +317,7 @@ LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_I18N = True
 USE_TZ = True
-USE_THOUSAND_SEPARATOR = True
+USE_THOUSAND_SEPARATOR = False
 
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/4.2/howto/static-files/
@@ -310,6 +335,7 @@ MAX_FILES_PER_UPLOAD = 100
 MAX_FILE_SIZE_IN_MB = int(os.environ.get("MAX_FILE_SIZE_IN_MB", 256))  # default to 256 MB
 MEDIA_URL = '/files/'
 MEDIA_ROOT = os.environ.get('MEDIA_ROOT', '/files_storage')
+VALIDATION_REPORT_ROOT = os.environ.get('VALIDATION_REPORT_ROOT', os.path.join(MEDIA_ROOT, '.reports'))
 try:
     os.makedirs(MEDIA_ROOT, exist_ok=True)
 except Exception as err:
@@ -366,6 +392,8 @@ except Exception as err:
 
 ARCHIVE_FILES_LOOKBACK_PERIOD = os.environ.get("ARCHIVE_FILES_LOOKBACK_PERIOD", 90)
 REMOVE_FILES_LOOKBACK_PERIOD = os.environ.get("REMOVE_FILES_LOOKBACK_PERIOD", 180)
+MODEL_STATISTIC_BATCH_SIZE = int(os.environ.get("MODEL_STATISTIC_BATCH_SIZE", 2))
+MODEL_STATISTIC_CPU_THRESHOLD = float(os.environ.get("MODEL_STATISTIC_CPU_THRESHOLD", 50))
 CELERY_BEAT_SCHEDULE = {
         'archive-files-90days-every-15min': {
             'task': 'apps.ifc_validation.tasks.file_retention_tasks.apply_file_retention',
@@ -468,7 +496,9 @@ B2C_USER_FLOW = os.environ.get("B2C_USER_FLOW", None)
 LOGIN_URL = os.environ.get("LOGIN_URL", f"{PUBLIC_URL}/login")
 LOGOUT_URL = os.environ.get("LOGOUT_URL", f"{PUBLIC_URL}/logout")
 LOGIN_CALLBACK_URL = os.environ.get("CALLBACK_URL", f"{PUBLIC_URL}/callback")
+ADMIN_CALLBACK_URL = os.environ.get("ADMIN_CALLBACK_URL", f"{PUBLIC_URL}/auth/callback")
 POST_LOGIN_REDIRECT_URL = os.environ.get("POST_LOGIN_REDIRECT_URL", f"{PUBLIC_URL}/dashboard")
+POST_ADMIN_LOGIN_REDIRECT_URL = os.environ.get("POST_ADMIN_LOGIN_REDIRECT_URL", f"{PUBLIC_URL}/admin")
 
 # whitelisting of users
 USE_WHITELIST = ast.literal_eval(os.environ.get("USE_WHITELIST", 'False'))

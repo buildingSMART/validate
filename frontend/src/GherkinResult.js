@@ -16,6 +16,15 @@ import Tooltip from '@mui/material/Tooltip';
 import { statusToColor, severityToLabel, statusToLabel, severityToColor } from './mappings';
 import { Link } from "react-router-dom";
 
+// The number of instances of an entity type, e.g. {entity: 'IfcFace', count: 1234}
+function isEntityCount(obj) {
+  return obj !== null && typeof obj == 'object' && typeof obj.entity === 'string' && typeof obj.count === 'number';
+}
+
+function timesText(count) {
+  return `${count.toLocaleString('en-US')} ${count === 1 ? 'time' : 'times'}`;
+}
+
 function unsafe_format(obj) {
   // PJS003 -> Invalid characters in GUID
   if (typeof obj == 'object' && 'invalid_guid_chars' in obj && 'expected_or_observed' in obj) {
@@ -51,7 +60,8 @@ function unsafe_format(obj) {
     return <span style={{padding: '3px', borderBottom: 'dotted 3px gray'}}>{obj.instance}</span>
   } else if (typeof obj == 'object' && 'entity' in obj) {
     var entity = obj.entity.split('(#')[0];
-    return <a href={`https://ifc43-docs.standards.buildingsmart.org/IFC/RELEASE/IFC4x3/HTML/lexical/${entity}.htm`}>{entity}</a>
+    const link = <a href={`https://ifc43-docs.standards.buildingsmart.org/IFC/RELEASE/IFC4x3/HTML/lexical/${entity}.htm`}>{entity}</a>;
+    return isEntityCount(obj) ? <span>{link} ({timesText(obj.count)})</span> : link;
   } else if (typeof obj == 'object' && 'oneOf' in obj) {
     let ctx = obj.context ? `${obj.context.charAt(0).toUpperCase()}${obj.context.slice(1)} one of:` : `One of:`;
     return <div>{ctx}<div></div><ul>{obj.oneOf.map(v => <li>{v}</li>)}</ul></div>;
@@ -112,7 +122,7 @@ function unsafe_format(obj) {
   }
 }
 
-function format(obj) {
+export function format(obj) {
   try {
     return unsafe_format(obj);
   } catch {
@@ -121,13 +131,13 @@ function format(obj) {
 }
 
 // helper function to extract plain text from formatted data
-function extractPlainText(obj) {
+export function extractPlainText(obj) {
   if (typeof obj === 'string') return obj;
   if (typeof obj === 'number' || typeof obj === 'boolean') return String(obj);
   if (typeof obj === 'object' && obj !== null) {
     if ('value' in obj) return extractPlainText(obj.value);
     if ('instance' in obj) return obj.instance;
-    if ('entity' in obj) return obj.entity.split('(#')[0];
+    if ('entity' in obj) return obj.entity.split('(#')[0] + (isEntityCount(obj) ? ` (${timesText(obj.count)})` : '');
     if ('oneOf' in obj) return obj.oneOf.join(', ');
     if ('schema_identifier' in obj) return obj.schema_identifier;
   }
@@ -154,8 +164,9 @@ export default function GherkinResult({ summary, count, content, status, instanc
 
   const copyTableToClipboard = async (feature, rows) => {
     const hasMessage = rows.some(row => row.message && row.message.length > 0);
+    const hasSourceLine = rows.some(row => instances[row.instance_id]?.step_line);
     let text = `${feature}\n\n`;
-    text += `Severity\tId\tEntity\tExpected\tObserved${hasMessage ? `\tMessage` : ''}\n`;
+    text += `Severity\tId\tEntity\tExpected\tObserved${hasMessage ? `\tMessage` : ''}${hasSourceLine ? `\tLine\tSource` : ''}\n`;
 
     rows.forEach(row => {
       const severity = severityToLabel[row.severity] || '';
@@ -164,8 +175,10 @@ export default function GherkinResult({ summary, count, content, status, instanc
       const expected = row.expected ? extractPlainText(row.expected) : '-';
       const observed = row.observed ? extractPlainText(row.observed) : '-';
       const message = hasMessage ? (row.message || '-') : '';
+      const line = hasSourceLine ? (instances[row.instance_id]?.line ?? '-') : '';
+      const source = hasSourceLine ? (instances[row.instance_id]?.step_line || '-') : '';
 
-      text += `${severity}\t${id}\t${entity}\t${expected}\t${observed}${hasMessage ? `\t${message}` : ''}\n`
+      text += `${severity}\t${id}\t${entity}\t${expected}\t${observed}${hasMessage ? `\t${message}` : ''}${hasSourceLine ? `\t${line}\t${source}` : ''}\n`
     });
 
     try {
@@ -308,6 +321,7 @@ export default function GherkinResult({ summary, count, content, status, instanc
           { data.length
             ? data.map(([feature, rows, severity]) => {
                 const hasMessage = rows.some(row => row.message && row.message.length > 0)
+                const hasSourceLine = rows.some(row => instances[row.instance_id]?.step_line)
                 return <TreeView
                   defaultCollapseIcon={<ExpandMoreIcon />}
                   defaultExpandIcon={<ChevronRightIcon />}
@@ -350,7 +364,7 @@ export default function GherkinResult({ summary, count, content, status, instanc
                       </div>
                       <table width='100%' style={{ 'text-align': 'left'}}>
                         <thead>
-                          <tr><th>Severity</th><th>Id</th><th>Entity</th><th>Expected</th><th>Observed</th>{hasMessage && <th>Message</th>}</tr>
+                          <tr><th>Severity</th><th>Id</th><th>Entity</th><th>Expected</th><th>Observed</th>{hasMessage && <th>Message</th>}{hasSourceLine && <th>Line</th>}{hasSourceLine && <th>Source</th>}</tr>
                         </thead>
                         <tbody>
                           {
@@ -365,6 +379,8 @@ export default function GherkinResult({ summary, count, content, status, instanc
                                 <td>{row.expected ? format(row.expected) : '-'}</td>
                                 <td>{row.observed ? format(row.observed) : '-'}</td>
                                 {hasMessage && <td>{row.message && row.message.length > 0 ? row.message : '-'}</td>}
+                                {hasSourceLine && <td>{instances[row.instance_id]?.line ?? '-'}</td>}
+                                {hasSourceLine && <td style={{ 'fontFamily': 'monospace', 'wordBreak': 'break-all' }}>{instances[row.instance_id]?.step_line || '-'}</td>}
                             </tr>
                             })
                           }

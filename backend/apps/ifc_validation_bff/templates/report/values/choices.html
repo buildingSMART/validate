@@ -1,0 +1,15 @@
+<div>
+  {% if value.context %}
+    {{ value.context|capfirst }} one of:
+  {% else %}
+    One of:
+  {% endif %}
+  <ul>
+    {% for item in value.values %}
+      <li>{{ item }}</li>
+    {% endfor %}
+    {% if value.omitted %}
+      <li>{{ value.omitted.text }}</li>
+    {% endif %}
+  </ul>
+</div>

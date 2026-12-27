@@ -1,9 +1,14 @@
+import json
+
 from django.test import TransactionTestCase
 from django.contrib.auth.models import User
 
 from apps.ifc_validation_models.models import *
 
 from ..tasks import syntax_validation_subtask
+from ..tasks.configs import task_registry
+from ..tasks.context import TaskContext
+from ..tasks.processing.syntax import process_syntax
 
 class SyntaxValidationTaskTestCase(TransactionTestCase):
 
@@ -145,3 +150,31 @@ class SyntaxValidationTaskTestCase(TransactionTestCase):
 
             # assert
             self.assertEqual(final_status, test_case['output'])
+
+    def test_long_syntax_message_is_stored_within_the_size_limit(self):
+
+        SyntaxValidationTaskTestCase.set_user_context()
+        request = ValidationRequest.objects.create(
+            file_name='valid_file.ifc',
+            file='valid_file.ifc',
+            size=280
+        )
+        task = ValidationTask.objects.create(request=request, type=ValidationTask.Type.SYNTAX)
+
+        # a file without line breaks: the message quotes the whole line, and a caret line as long
+        source_line = '00008 | ' + '#1=IFCCARTESIANPOINT((0.,0.,1.));' * 20000
+        message = (f"On line 8 column 660001:\nUnexpected semicolon (';')\nExpecting one of COMMA RPAR\n"
+                   f"{source_line}\n{' ' * 660008}^")
+        reason = process_syntax(TaskContext(
+            config=task_registry[ValidationTask.Type.SYNTAX], request=request, task=task, file_path='',
+            result={'output': json.dumps([{'message': message}]), 'error_output': '', 'success': False},
+        ))
+
+        outcome = ValidationOutcome.objects.get(validation_task=task)
+        marker = f'… [shortened: {len(message):,} characters]'
+        self.assertEqual(outcome.observed, message[:4000 - len(marker)] + marker)
+        self.assertEqual(outcome.outcome_code, ValidationOutcome.ValidationOutcomeCode.SYNTAX_ERROR)
+        # the status text of the task repeats the console output
+        self.assertTrue(reason.startswith('Found IFC syntax errors:'))
+        self.assertLessEqual(len(reason), 4000)
+        self.assertRegex(reason, r'… \[shortened: [\d,]+ characters\]$')

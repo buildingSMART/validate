@@ -1,15 +1,12 @@
 from dataclasses import asdict
+from datetime import datetime
 import operator
-import os
 import re
 import json
-from datetime import datetime
 import logging
 import itertools
-import functools
 import typing
 from collections import defaultdict
-import glob
 
 from django.db import transaction
 from django.db.models import Count
@@ -17,18 +14,20 @@ from django.http import JsonResponse, HttpResponse, FileResponse, HttpResponseNo
 from django.contrib.auth.models import User
 from django.views.decorators.csrf import ensure_csrf_cookie, csrf_protect
 
-from apps.ifc_validation_models.models import IdObfuscator, ValidationOutcome, WhiteListEntry, set_user_context
+from apps.ifc_validation_models.models import ValidationOutcome, WhiteListEntry, set_user_context
 from apps.ifc_validation_models.models import ValidationRequest
 from apps.ifc_validation_models.models import ValidationTask
 from apps.ifc_validation_models.models import Model
-from apps.ifc_validation_models.models import UserAdditionalInfo
+from apps.ifc_validation_models.models import UserAdditionalInfo, IdObfuscator
 
 from apps.ifc_validation.tasks import ifc_file_validation_task
+
+from .step_lines import add_step_lines, can_view_step_lines
 
 from core.settings import MEDIA_ROOT, MAX_FILES_PER_UPLOAD
 from core.settings import DEVELOPMENT, PREVIEW
 from core.settings import LOGIN_URL, USE_WHITELIST 
-from core.settings import FEATURE_URL, MAX_OUTCOMES_PER_RULE
+from core.settings import MAX_OUTCOMES_PER_RULE, SCHEMA_MAX_OUTCOMES_PER_GROUP
 
 logger = logging.getLogger(__name__)
 
@@ -96,52 +95,8 @@ def create_redirect_response(login=True, dashboard=False):
         "redirect": LOGIN_URL if login else '/dashboard',
     })
 
-@functools.lru_cache(maxsize=1024)
-def get_feature_filename(feature_code):
-    """
-    Retrieve the feature filename based on the feature_code (e.g. 'ALB005')
-    """
-    file_folder = os.path.dirname(os.path.realpath(__file__))
-    rules_folder = os.path.join(file_folder, '../ifc_validation/checks/ifc_gherkin_rules/features/rules')
-    return glob.glob(os.path.join(rules_folder, "**", f"{feature_code}*.feature"), recursive=True)
-
-
-@functools.lru_cache(maxsize=1024)
-def get_feature_url(feature_code):
-    """
-    Get the URL for the corresponding feature filename
-    We return the filename in the relevant branch of the repositoy, eg.
-    - 'development' for DEV
-    - 'preview' for PREVIEW
-    - 'main' for MAIN
-    """
-    feature_files = get_feature_filename(feature_code)
-
-    if feature_files:
-        return os.path.join(FEATURE_URL, os.path.basename(feature_files[0].replace(".feature", ".html")))
-    return None
-
-
-@functools.lru_cache(maxsize=1024)
-def get_feature_description(feature_code):
-    feature_files = get_feature_filename(feature_code)
-    if feature_files: 
-
-        gherkin_desc = ''
-        reading = False
-
-        with open(feature_files[0], 'r', encoding='utf-8') as input_file:
-            for line in input_file:
-                if 'Feature:' in line:
-                    reading = True
-                if any(keyword in line for keyword in ['Scenario:', 'Background:', 'Scenario Outline:']):
-                    return gherkin_desc
-                if reading and line.strip() and 'Feature:' not in line and '@' not in line:
-                    gherkin_desc += '\n' + line.strip()
-
-    return None
-
-
+from .report.gherkin_lookup import get_feature_description, get_feature_filename, get_feature_url
+from .report.value_formatting import legacy_json_value, legacy_syntax_message, reports_instance_count, shorten_for_view
 from apps.ifc_validation_bff.status import status_combine
 
 
@@ -416,6 +371,24 @@ def revalidate(request, ids: str):
     })
 
 
+def resolve_request_id(id: str):
+    """Resolve a public request id ('r…') or a public model id ('m…') to the request's private id."""
+    try:
+        if id.startswith("r"):
+            return ValidationRequest.to_private_id(id)
+
+        if id.startswith("m"):
+            model_id = Model.to_private_id(id)
+            return (
+                ValidationRequest.objects.filter(model_id=model_id)
+                .values_list("id", flat=True)
+                .first()
+            )
+    except Exception:
+        return None
+    return None
+
+
 @ensure_csrf_cookie
 def report(request, id: str):
 
@@ -430,8 +403,17 @@ def report(request, id: str):
     if not user:
         return create_redirect_response(login=True)
 
-    # return 404-NotFound if report is not for current user or if it is deleted
-    request = ValidationRequest.objects.filter(created_by__id=user.id, deleted=False, id=ValidationRequest.to_private_id(id)).first()
+    # resolve by request id or model id
+    priv_id = resolve_request_id(id)
+
+    if not priv_id:
+        return HttpResponseNotFound()
+
+    # return 404-NotFound if report is not for current user or if it is deleted; still allowed for staff users
+    if not user.is_staff:
+        request = ValidationRequest.objects.filter(created_by__id=user.id, deleted=False, id=priv_id).first()
+    else:
+        request = ValidationRequest.objects.filter(id=priv_id).first()
     if not request:
         return HttpResponseNotFound()
     
@@ -462,6 +444,7 @@ def report(request, id: str):
                 line_re = re.compile(r"^On line (\d+) column (\d+).*")
                 for outcome in task.outcomes.all():
                     m = line_re.match(outcome.observed or "")
+                    msg = f"expected: {outcome.expected}, observed: {outcome.observed}" if getattr(outcome, 'expected', None) is not None else outcome.observed
                     syntax_results.append({
                         "id": outcome.public_id,
                         "lineno": m.group(1) if m else None,
@@ -469,7 +452,7 @@ def report(request, id: str):
                         "severity": outcome.severity,
                         "severity_pre_allowlist": outcome.severity_in_db,
                         "allowlisted": outcome.is_whitelisted, 
-                        "msg": f"expected: {outcome.expected}, observed: {outcome.observed}" if getattr(outcome, 'expected', None) is not None else outcome.observed,
+                        "msg": legacy_syntax_message(msg, bool(m)) if isinstance(msg, str) else msg,
                         "task_id": outcome.validation_task_public_id,
                     })
             logger.info('Fetching and mapping syntax done.')
@@ -494,7 +477,7 @@ def report(request, id: str):
                     "severity": outcome.severity,
                     "severity_pre_allowlist": outcome.severity_in_db,
                     "allowlisted": outcome.is_whitelisted, 
-                    "msg": outcome.observed,
+                    "msg": shorten_for_view(outcome.observed),
                     "task_id": outcome.validation_task_public_id
                 }
 
@@ -556,6 +539,11 @@ def report(request, id: str):
                  for t in tasks)
                  
             for outcome in all_feature_outcomes:
+
+                # What is sent is shortened like in the HTML report (also in str(outcome) below);
+                # the outcome is not saved.
+                outcome.observed = legacy_json_value(outcome.observed, count_instances=reports_instance_count(outcome.expected))
+                outcome.expected = legacy_json_value(outcome.expected)
 
                 mapped = {
                     "id": outcome.public_id,
@@ -630,6 +618,11 @@ def report(request, id: str):
         task = ValidationTask.objects.filter(request_id=request.id, type=ValidationTask.Type.DIGITAL_SIGNATURES).last()
         signatures = [t.observed for t in task.outcomes.iterator()] if task else None
         
+    # privileged users additionally see the source line each instance was declared on;
+    # omitted server-side for everyone else, so nothing reaches the client
+    if can_view_step_lines(user):
+        add_step_lines(instances, request)
+
     response_data = {
         'instances': instances,
         'model': model,
@@ -638,6 +631,7 @@ def report(request, id: str):
             "schema": {
                 "counts": [schema_results_count],
                 "results": schema_results,
+                "outcome_limit": SCHEMA_MAX_OUTCOMES_PER_GROUP,
             },
             "bsdd_results": bsdd_results,
             "norm_rules": {
